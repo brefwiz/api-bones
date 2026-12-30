@@ -48,6 +48,7 @@ pub mod error_args;
 const PAGINATION_PROTO: &[u8] = include_bytes!("../proto/bones/v1/pagination.proto");
 const QUERIES_PROTO: &[u8] = include_bytes!("../proto/bones/v1/queries.proto");
 const ERRORS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/errors.proto");
+const PLAN_REQUIREMENT_PROTO: &[u8] = include_bytes!("../proto/bones/v1/plan_requirement.proto");
 const RATELIMIT_PROTO: &[u8] = include_bytes!("../proto/bones/v1/ratelimit.proto");
 const ANNOTATIONS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/annotations.proto");
 const AUTOMATION_MANIFEST_PROTO: &[u8] =
@@ -75,6 +76,7 @@ pub fn files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         ("bones/v1/pagination.proto", PAGINATION_PROTO),
         ("bones/v1/queries.proto", QUERIES_PROTO),
         ("bones/v1/errors.proto", ERRORS_PROTO),
+        ("bones/v1/plan_requirement.proto", PLAN_REQUIREMENT_PROTO),
         ("bones/v1/ratelimit.proto", RATELIMIT_PROTO),
         ("bones/v1/annotations.proto", ANNOTATIONS_PROTO),
         (
@@ -100,9 +102,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ships_sixteen_files() {
+    fn ships_seventeen_files() {
         let v: Vec<_> = files().collect();
-        assert_eq!(v.len(), 16);
+        assert_eq!(v.len(), 17);
     }
 
     #[test]
@@ -627,6 +629,8 @@ mod tests {
                 "CAPABILITY_AUDIENCE_EVERYONE = 3;",
                 "CAPABILITY_AUDIENCE_MEMBERS_RELAYED = 4;",
                 "CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;",
+                "CAPABILITY_AUDIENCE_PURCHASERS = 6;",
+                "CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE = 7;",
             ],
             "CapabilityAudience values and numbers are fixed"
         );

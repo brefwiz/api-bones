@@ -188,7 +188,7 @@ fn run(command: &mut Command, what: &str) -> anyhow::Result<()> {
 /// descriptor set into the directory the generated sources import them from.
 /// Their imports of each of [`wrapper_ts::RUNTIME_PROTOS`] are rewritten to the
 /// runtime package.
-const PROTOC_GEN_ES_TEMPLATE: &str = r#"{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":"src/generated/proto","opt":["target=ts","import_extension=js","rewrite_imports=./bones/v1/annotations_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/errors_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/pagination_pb.js:@brefwiz/api-bones-sdk-runtime"]}]}"#;
+const PROTOC_GEN_ES_TEMPLATE: &str = r#"{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":"src/generated/proto","opt":["target=ts","import_extension=js","rewrite_imports=./bones/v1/annotations_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/errors_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/pagination_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/plan_requirement_pb.js:@brefwiz/api-bones-sdk-runtime"]}]}"#;
 
 /// `buf generate` arguments that skip the files of [`wrapper_ts::RUNTIME_PROTOS`]:
 /// the runtime package ships their output, so the package writes no copy.
@@ -788,7 +788,9 @@ mod tests {
                 "--exclude-path",
                 "bones/v1/errors.proto",
                 "--exclude-path",
-                "bones/v1/pagination.proto"
+                "bones/v1/pagination.proto",
+                "--exclude-path",
+                "bones/v1/plan_requirement.proto"
             ]
             .map(OsString::from)
         );
@@ -1039,7 +1041,9 @@ mod tests {
                 "--exclude-path",
                 "bones/v1/errors.proto",
                 "--exclude-path",
-                "bones/v1/pagination.proto"
+                "bones/v1/pagination.proto",
+                "--exclude-path",
+                "bones/v1/plan_requirement.proto"
             ]
             .map(str::to_owned)
         );

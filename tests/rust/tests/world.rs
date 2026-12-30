@@ -2213,3 +2213,25 @@ impl std::fmt::Debug for ServerOnlyWorld {
         f.debug_struct("ServerOnlyWorld").finish_non_exhaustive()
     }
 }
+
+/// The refusal a service sends for a plan shortfall and what a client saw.
+#[derive(Debug, Default, cucumber::World)]
+pub struct PlanRequirementWorld {
+    pub refusal: Option<ConnectError>,
+    pub failure: Option<ConnectError>,
+    /// How often the service was called.
+    pub calls: Arc<std::sync::atomic::AtomicUsize>,
+    pub server: Option<tokio::task::JoinHandle<()>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(PlanRequirementWorld, refusals);
+
+impl Drop for PlanRequirementWorld {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            server.abort();
+        }
+    }
+}

@@ -21,6 +21,7 @@ export const CONNECT_CODES: Readonly<Record<string, Code>> = {
   aborted: Code.Aborted,
   resource_exhausted: Code.ResourceExhausted,
   permission_denied: Code.PermissionDenied,
+  failed_precondition: Code.FailedPrecondition,
 };
 
 export const CONNECT_CODE_NAMES: ReadonlyMap<Code, string> = new Map(

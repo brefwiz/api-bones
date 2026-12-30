@@ -28,6 +28,7 @@ use std::error::Error;
 use std::time::SystemTime;
 
 use super::Idempotency;
+use super::plan_requirement::carries_plan_requirement;
 use crate::retry::{RetryAfter, RetryPolicy};
 
 /// A peer refusal this client raised itself, in the `source()` chain of the
@@ -297,9 +298,11 @@ pub(super) fn state_whole_seconds(headers: &mut http::HeaderMap, wait: Duration)
 ///
 /// Only a `ResourceExhausted` that carries a parseable `retry-after` (seconds
 /// or an HTTP-date, in the headers or the trailers) is a throttle. Any other
-/// refusal names no moment the server will be ready, so it is not replayed.
+/// refusal names no moment the server will be ready, so it is not replayed,
+/// and one carrying a `PlanRequirement` is never replayed: waiting does not
+/// change the plan.
 pub(super) fn throttle_wait(error: &ConnectError) -> Option<Duration> {
-    if error.code != ErrorCode::ResourceExhausted {
+    if error.code != ErrorCode::ResourceExhausted || carries_plan_requirement(error) {
         return None;
     }
     let value = error

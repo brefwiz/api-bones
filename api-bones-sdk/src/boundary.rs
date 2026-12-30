@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
-use api_bones::connect::{ErrorInfo, MAX_ERROR_INFOS, ValidationFailureDetail};
+use api_bones::connect::{ErrorInfo, MAX_ERROR_INFOS, PlanRequirement, ValidationFailureDetail};
 use api_bones_page::{Page, Total, TotalKind};
 #[cfg(any(
     test,
@@ -180,6 +180,16 @@ fn error_info(info: &ErrorInfo) -> Option<bones::ErrorInfo> {
 /// argument bounds.
 fn error_info_of(wire: &bones::ErrorInfo) -> Option<ErrorInfo> {
     ErrorInfo::decode(&wire.encode_to_vec()).filter(ErrorInfo::is_well_formed)
+}
+
+fn plan_requirement(requirement: &PlanRequirement) -> Option<bones::PlanRequirement> {
+    bones::PlanRequirement::decode_from_slice(&requirement.encode()).ok()
+}
+
+/// The `PlanRequirement` `wire` holds; `None` when its kind is unknown or its
+/// names break the grammar.
+fn plan_requirement_of(wire: &bones::PlanRequirement) -> Option<PlanRequirement> {
+    PlanRequirement::decode(&wire.encode_to_vec()).filter(PlanRequirement::is_well_formed)
 }
 
 fn wire_stage(stage: WireStage) -> pb::wire_facts::Stage {
@@ -436,6 +446,16 @@ fn call_error(error: &Error) -> pb::CallError {
         violations: error.violations().iter().filter_map(violation).collect(),
         wire: error.wire().map(socket_facts).into(),
         infos: error.error_infos().iter().filter_map(error_info).collect(),
+        // An empty message stands for a requirement that could not be read.
+        plan_requirement: error
+            .plan_refused()
+            .then(|| {
+                error
+                    .plan_requirement()
+                    .and_then(plan_requirement)
+                    .unwrap_or_default()
+            })
+            .into(),
         ..pb::CallError::default()
     }
 }
@@ -510,6 +530,9 @@ fn error_of(wire: &pb::CallError) -> Error {
         .and_then(|wait| Duration::try_from(wait.clone()).ok())
     {
         error = error.with_retry_after(wait);
+    }
+    if let Some(requirement) = wire.plan_requirement.as_option() {
+        error = error.with_plan_refusal(plan_requirement_of(requirement));
     }
     error
         .with_violations(wire.violations.iter().filter_map(violation_of).collect())
@@ -987,6 +1010,45 @@ mod tests {
             let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
             assert_eq!(back.page(), None);
             assert_eq!(back.retry_after(), None);
+        }
+    }
+
+    #[test]
+    fn a_call_error_keeps_the_plan_requirement_of_a_refusal() {
+        for requirement in [
+            PlanRequirement::not_included("scheduling", "custom_domain"),
+            PlanRequirement::limit_reached("scheduling", "seats", 0, 0),
+        ] {
+            let refusal =
+                ConnectError::new(requirement.code(), "short").with_detail(requirement.to_detail());
+            let error = Error::from(refusal);
+            let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+            assert_eq!(back.plan_requirement(), Some(&requirement));
+            assert!(!back.retryable());
+        }
+        let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
+        let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
+        assert_eq!(back.plan_requirement(), None);
+    }
+
+    #[test]
+    fn a_malformed_plan_requirement_is_not_read_back_nor_retried() {
+        let nameless = PlanRequirement::limit_reached("", "seats", 5, 5);
+        for wire_requirement in [
+            bones::PlanRequirement::decode_from_slice(&nameless.encode()).expect("decodes"),
+            bones::PlanRequirement::default(),
+        ] {
+            let wire = pb::CallError {
+                connect_code: "resource_exhausted".to_owned(),
+                plan_requirement: MessageField::some(wire_requirement),
+                ..pb::CallError::default()
+            };
+            let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
+            assert_eq!(back.plan_requirement(), None);
+            assert!(!back.retryable());
+            let again = decode_call_error(&encode_call_error(&back)).expect("decodes");
+            assert_eq!(again.plan_requirement(), None);
+            assert!(!again.retryable());
         }
     }
 

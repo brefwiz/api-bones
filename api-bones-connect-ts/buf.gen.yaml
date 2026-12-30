@@ -13,3 +13,4 @@ inputs:
       - ../api-bones-protos/proto/bones/v1/annotations.proto
       - ../api-bones-protos/proto/bones/v1/errors.proto
       - ../api-bones-protos/proto/bones/v1/pagination.proto
+      - ../api-bones-protos/proto/bones/v1/plan_requirement.proto

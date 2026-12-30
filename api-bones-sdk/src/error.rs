@@ -16,7 +16,8 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use api_bones::connect::{
-    ConnectCode, ErrorArg, ErrorInfo, ValidationFailureDetail, error_infos, violations_of,
+    ConnectCode, ErrorArg, ErrorInfo, PlanRequirement, ValidationFailureDetail,
+    carries_plan_requirement, error_infos, plan_requirement_of, violations_of,
 };
 use api_bones_page::{PageError, PageErrorKind, reason};
 use api_bones_transport::{WireFacts, wire_facts};
@@ -272,6 +273,10 @@ struct Details {
     page: Option<PageDetail>,
     /// The wait a `resource_exhausted` refusal named in its `retry-after`.
     retry_after: Option<Duration>,
+    /// Whether the refusal carried a `PlanRequirement`, readable or not.
+    plan_refused: bool,
+    /// The well-formed `PlanRequirement` the refusal carried.
+    plan_requirement: Option<PlanRequirement>,
     /// The field violations the refusal carried, in detail order.
     violations: Vec<ValidationFailureDetail>,
     /// The `ErrorInfo` details the refusal carried, in detail order.
@@ -493,6 +498,34 @@ impl Error {
         self
     }
 
+    /// The same error, as a refusal that carried a `PlanRequirement`;
+    /// `requirement` is `None` when none of those it carried is readable.
+    #[must_use]
+    pub(crate) fn with_plan_refusal(mut self, requirement: Option<PlanRequirement>) -> Self {
+        let details = self.details.get_or_insert_with(Box::default);
+        details.plan_refused = true;
+        details.plan_requirement = requirement;
+        self
+    }
+
+    /// Whether the refusal carried a `PlanRequirement`, readable or not.
+    #[must_use]
+    pub(crate) const fn plan_refused(&self) -> bool {
+        match &self.details {
+            Some(details) => details.plan_refused,
+            None => false,
+        }
+    }
+
+    /// What the organization's plan is short of; present only when the refusal
+    /// carried a well-formed `bones.v1.PlanRequirement`.
+    #[must_use]
+    pub fn plan_requirement(&self) -> Option<&PlanRequirement> {
+        self.details
+            .as_ref()
+            .and_then(|details| details.plan_requirement.as_ref())
+    }
+
     /// What a list had delivered when it failed; present only when a list
     /// failed.
     #[must_use]
@@ -502,14 +535,16 @@ impl Error {
 
     /// Whether the same call may be made again: the server was unavailable or
     /// throttling. A `resource_exhausted` refusal waits
-    /// [`Error::retry_after`] first. This is separate from
-    /// `api_bones::connect::is_unprompted_retryable`.
+    /// [`Error::retry_after`] first. A refusal carrying a `PlanRequirement`,
+    /// readable or not, is never retryable: waiting does not change the plan. This is separate
+    /// from `api_bones::connect::is_unprompted_retryable`.
     #[must_use]
     pub const fn retryable(&self) -> bool {
-        matches!(
-            self.connect_code,
-            ConnectCode::Unavailable | ConnectCode::ResourceExhausted
-        )
+        !self.plan_refused()
+            && matches!(
+                self.connect_code,
+                ConnectCode::Unavailable | ConnectCode::ResourceExhausted
+            )
     }
 
     /// The wait a `resource_exhausted` refusal named in its `retry-after`,
@@ -599,7 +634,7 @@ pub(crate) fn no_random_source() -> ConnectError {
 /// The wait a throttle named, read by the shared `retry_after` reader; any
 /// other refusal names none.
 fn named_wait(error: &ConnectError) -> Option<Duration> {
-    if error.code != connectrpc::ErrorCode::ResourceExhausted {
+    if error.code != connectrpc::ErrorCode::ResourceExhausted || carries_plan_requirement(error) {
         return None;
     }
     api_bones::connect::retry_after(error)
@@ -640,6 +675,8 @@ impl From<ConnectError> for Error {
         let connect_code = ConnectCode::from(error.code);
         let platform = platform_of_connect(connect_code);
         let retry_after = named_wait(&error);
+        let plan_refused = carries_plan_requirement(&error);
+        let plan_requirement = plan_requirement_of(&error);
         let violations = violations_of(&error);
         let wire = wire_of(&error);
         let infos = error_infos(&error);
@@ -670,6 +707,11 @@ impl From<ConnectError> for Error {
         .with_violations(violations)
         .with_error_infos(infos)
         .with_wire(wire);
+        let failure = if plan_refused {
+            failure.with_plan_refusal(plan_requirement)
+        } else {
+            failure
+        };
         match retry_after {
             Some(wait) => failure.with_retry_after(wait),
             None => failure,
@@ -807,6 +849,27 @@ mod tests {
         let bare = Error::from(ConnectError::resource_exhausted("limit reached"));
         assert_eq!(bare.retry_after(), None);
         assert_eq!(Error::from(throttle("soon")).retry_after(), None);
+    }
+
+    #[test]
+    fn a_plan_refusal_is_never_retryable_and_names_no_wait() {
+        let limit = api_bones::connect::PlanRequirement::limit_reached("scheduling", "seats", 5, 5);
+        let error = Error::from(throttle("3").with_detail(limit.to_detail()));
+        assert!(!error.retryable());
+        assert_eq!(error.retry_after(), None);
+        assert_eq!(error.plan_requirement(), Some(&limit));
+    }
+
+    #[test]
+    fn an_unreadable_plan_refusal_is_never_retryable_and_reads_as_absent() {
+        let mut detail =
+            api_bones::connect::PlanRequirement::not_included("scheduling", "seats").to_detail();
+        // Field 3, the kind, holding 7.
+        detail.value = Some("GAc".to_owned());
+        let error = Error::from(throttle("3").with_detail(detail));
+        assert!(!error.retryable());
+        assert_eq!(error.retry_after(), None);
+        assert_eq!(error.plan_requirement(), None);
     }
 
     #[test]

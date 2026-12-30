@@ -17,6 +17,7 @@ package bones.sdk.v1;
 
 import "bones/v1/errors.proto";
 import "bones/v1/pagination.proto";
+import "bones/v1/plan_requirement.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -50,6 +51,11 @@ message CallError {
   // detail order; empty when the server named none. When non-empty, the first
   // one carries `code`, `emitter` and `args`.
   repeated bones.v1.ErrorInfo infos = 11;
+  // The first well-formed PlanRequirement a refusal carried; empty, its kind
+  // unspecified, when none it carried is readable, and absent when it carried
+  // none. A refusal setting this field is never retryable, and a reader takes
+  // an empty one as no requirement.
+  bones.v1.PlanRequirement plan_requirement = 12;
 }
 
 // The socket facts of one failed attempt.

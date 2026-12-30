@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BonesError, PageError, isCursorRejected, mapCallError, wireFactsLine } from "../src/index.js";
 import { PageFailure_Kind, WireFacts_CertificateFault, WireFacts_ErrorCode, WireFacts_Stage } from "../src/generated/bones/sdk/v1/boundary_pb.js";
+import { PlanRequirementKind } from "../src/generated/bones/v1/plan_requirement_pb.js";
 import { callErrorBytes } from "./wire.js";
 
 const wire = { code: "GRANT_MISSING", emitter: "example", platform: "FORBIDDEN", connectCode: "permission_denied", message: "denied" };
@@ -34,6 +35,16 @@ describe("mapCallError", () => {
   it("gives an error built in TypeScript a CallError of its identity and message", () => {
     expect(new BonesError(wire).call).toMatchObject(wire);
     expect(new BonesError(wire).call.infos).toEqual([]);
+  });
+
+  it("is never retryable when the refusal carried a PlanRequirement", () => {
+    const throttle = { ...wire, connectCode: "resource_exhausted" };
+    const planRequirement = { productCode: "scheduling", item: "seats", kind: PlanRequirementKind.LIMIT_REACHED, used: 5n, allowed: 5n };
+    expect((mapCallError(callErrorBytes(throttle)) as BonesError).retryable).toBe(true);
+    expect((mapCallError(callErrorBytes({ ...throttle, planRequirement })) as BonesError).retryable).toBe(false);
+    const unreadable = mapCallError(callErrorBytes({ ...throttle, planRequirement: {} })) as BonesError;
+    expect(unreadable.retryable).toBe(false);
+    expect(unreadable.call.planRequirement).toBeUndefined();
   });
 
   it("revives each typed argument to its plain value", () => {

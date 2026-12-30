@@ -365,7 +365,7 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	cp $(LANE_TS_DISPATCH) $(LANE_TS_PROGRAM)/tsconfig.json $(LANE_TS_SOURCES)/lane-typescript/
 	printf '{"type":"module"}\n' > $(LANE_TS_SOURCES)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_SOURCES)/node_modules
-	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --plugin=protoc-gen-es=$(LANE_TS)/node_modules/.bin/protoc-gen-es --es_out=$(LANE_TS_SOURCES)/lane-typescript/pb --es_opt=target=ts,import_extension=js bones/sdk/testkit/v1/lane.proto bones/sdk/v1/boundary.proto bones/v1/errors.proto bones/v1/pagination.proto bones/v1/annotations.proto
+	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --plugin=protoc-gen-es=$(LANE_TS)/node_modules/.bin/protoc-gen-es --es_out=$(LANE_TS_SOURCES)/lane-typescript/pb --es_opt=target=ts,import_extension=js bones/sdk/testkit/v1/lane.proto bones/sdk/v1/boundary.proto bones/v1/errors.proto bones/v1/pagination.proto bones/v1/plan_requirement.proto bones/v1/annotations.proto
 	cd $(LANE_TS_SOURCES)/lane-typescript && $(CURDIR)/$(LANE_TS)/node_modules/.bin/tsc -p tsconfig.json --outDir $(CURDIR)/$(LANE_TS_DIST)
 	printf '{"type":"module"}\n' > $(LANE_TS_DIST)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_DIST)/node_modules
@@ -498,6 +498,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry_transport
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_throttle_retry_event
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_plan_requirement
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_public_write_core
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_public_write
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields

@@ -34,6 +34,7 @@ fn main() {
             "bones/v1/errors.proto",
             "bones/v1/fields.proto",
             "bones/v1/pagination.proto",
+            "bones/v1/plan_requirement.proto",
         ])
         .descriptor_set(&descriptor_set)
         .generate_json(false)

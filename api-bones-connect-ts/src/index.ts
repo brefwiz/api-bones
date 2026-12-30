@@ -51,6 +51,14 @@ export {
 } from "./error-info.js";
 
 export {
+  decodePlanRequirement,
+  planRequirementOf,
+  MAX_PLAN_REQUIREMENTS,
+  PLAN_REQUIREMENT_TYPE,
+  type PlanRequirementDetail,
+} from "./plan-requirement.js";
+
+export {
   publicWriteKey,
   publicWritePolicy,
   publicWriteProof,

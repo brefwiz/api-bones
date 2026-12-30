@@ -5,6 +5,7 @@
  */
 import { create } from "@bufbuild/protobuf";
 import { CallErrorSchema, type CallError, type WireFacts_CertificateFault, type WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { PlanRequirementKind } from "./generated/bones/v1/plan_requirement_pb.js";
 
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
@@ -151,6 +152,8 @@ export class BonesError extends Error {
    * `JSON.stringify` refuses.
    */
   declare readonly call: CallError;
+  /** Whether the refusal carried a `PlanRequirement`, readable or not. */
+  readonly #planRefused: boolean;
 
   constructor(init: BonesErrorInit) {
     super(init.message);
@@ -163,14 +166,20 @@ export class BonesError extends Error {
     this.violations = init.violations ?? [];
     if (init.wire !== undefined) this.wire = init.wire;
     const { code, emitter, platform, connectCode, message } = init;
-    Object.defineProperty(this, "call", { value: init.call ?? create(CallErrorSchema, { code, emitter, platform, connectCode, message }) });
+    const call = init.call ?? create(CallErrorSchema, { code, emitter, platform, connectCode, message });
+    this.#planRefused = call.planRequirement !== undefined;
+    const unreadable = call.planRequirement?.kind === PlanRequirementKind.UNSPECIFIED;
+    Object.defineProperty(this, "call", { value: unreadable ? { ...call, planRequirement: undefined } : call });
   }
 
   /**
    * Whether the same call may be made again: the server was unavailable or
    * throttling. A `resource_exhausted` refusal waits {@link retryAfterMs} first.
+   * A refusal carrying a `PlanRequirement`, readable or not, is never
+   * retryable: waiting does not change the plan.
    */
   get retryable(): boolean {
+    if (this.#planRefused) return false;
     return this.connectCode === "unavailable" || this.connectCode === "resource_exhausted";
   }
 }

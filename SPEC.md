@@ -25,6 +25,8 @@ generated_paths:
   - tests/typescript/generated/bones/v1/fields_pb.d.ts
   - tests/typescript/generated/bones/v1/pagination_pb.js
   - tests/typescript/generated/bones/v1/pagination_pb.d.ts
+  - tests/typescript/generated/bones/v1/plan_requirement_pb.js
+  - tests/typescript/generated/bones/v1/plan_requirement_pb.d.ts
   - tests/typescript/generated/bones/sdk/v1/boundary_pb.js
   - tests/typescript/generated/bones/sdk/v1/boundary_pb.d.ts
   - tests/typescript/generated/contract/v1/fields_pb.js
@@ -32,6 +34,7 @@ generated_paths:
   - api-bones-sdk-runtime-ts/src/generated/bones/v1/annotations_pb.ts
   - api-bones-sdk-runtime-ts/src/generated/bones/v1/errors_pb.ts
   - api-bones-sdk-runtime-ts/src/generated/bones/v1/pagination_pb.ts
+  - api-bones-sdk-runtime-ts/src/generated/bones/v1/plan_requirement_pb.ts
   - api-bones-sdk-runtime-ts/src/generated/bones/sdk/v1/boundary_pb.ts
   - api-bones-connect-ts/src/error-catalogs/*.generated.ts
   - tests/testdata/ffi/python/*.py
@@ -420,6 +423,17 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones, api-bones-connect]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
+  # A refusal that says what the organization's plan lacks, read by the client
+  # and never retried.
+  connect-plan-requirement:
+    contract: tests/features/connect_plan_requirement.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones, api-bones-connect, api-bones-protos]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
@@ -1217,6 +1231,14 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A refusal for what the organization's plan is short of carries its
+  # requirement on the error, is not retryable and is sent once, even when it
+  # names a wait. Kotlin, Swift, Dart, Python and Go are not targets.
+  sdk-plan-refusal:
+    contract: tests/sdk-call/features/sdk_plan_refusal.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]}
   # FFI errors carry no wire facts until a surface declares an FFI target.
   connect-wire-facts:
     contract: tests/features/connect_wire_facts.feature

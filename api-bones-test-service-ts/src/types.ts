@@ -33,9 +33,10 @@ export interface Seen {
  * `WIDGET_LOCKED` names a `holder` or omits it, `WIDGET_EMBARGOED` an RFC 3339 instant `until`, and
  * `WIDGET_RETIRED`, which no catalog carries, names none. `VALIDATION_FAILED`, with no emitter,
  * refuses the request as invalid and names the `violations`, one detail each, in order.
+ * `PLAN_LIMIT_REACHED`, with no emitter, refuses the request as over the plan's `limit`.
  */
 export interface WidgetRefusal {
-  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED" | "VALIDATION_FAILED" | "SHORT" | "OVERLOADED";
+  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED" | "VALIDATION_FAILED" | "PLAN_LIMIT_REACHED" | "SHORT" | "OVERLOADED";
   holder?: string;
   until?: string;
   /** The emitter the refusal names in place of the test service's. */
@@ -45,6 +46,8 @@ export interface WidgetRefusal {
   /** The argument of `OVERLOADED`. */
   excessKilos?: number;
   violations?: WidgetViolation[];
+  /** The reached limit of `PLAN_LIMIT_REACHED`, and the whole seconds its `retry-after` names. */
+  limit?: { productCode: string; item: string; used: number; allowed: number; retryAfterSeconds: number; kind?: number };
 }
 
 /**

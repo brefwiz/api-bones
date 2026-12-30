@@ -24,7 +24,7 @@
   "main": "./dist/generated-l2/index.js",
   "name": "@brefwiz/api-bones-test-service-sdk",
   "peerDependencies": {
-    "@brefwiz/api-bones-sdk-runtime": ">=0.20.2",
+    "@brefwiz/api-bones-sdk-runtime": ">=0.21.4",
     "pg": ">=8.16.0"
   },
   "peerDependenciesMeta": {
