@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [27.3.0] - 2026-12-30
+
+### Added
+
+- *(sdk)* opt-in source refusal and sensitive relayed credential header
+
 ## [27.2.1] - 2026-12-30
 
 ### Other

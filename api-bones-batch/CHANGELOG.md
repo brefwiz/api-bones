@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.9] - 2026-12-30
+
+### Added
+
+- *(sdk)* opt-in source refusal and sensitive relayed credential header
+
 ## [0.43.8] - 2026-12-30
 
 ### Other
