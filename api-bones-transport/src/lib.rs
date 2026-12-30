@@ -244,6 +244,16 @@ pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
 /// The header that carries a credential its sender relays beside its own.
 pub(crate) const RELAYED_HEADER: &str = "brefwiz-relayed-credential";
 
+/// Marks every [`RELAYED_HEADER`] value sensitive: printed as such and never
+/// indexed by HPACK.
+pub(crate) fn mark_relayed(headers: &mut http::HeaderMap) {
+    if let http::header::Entry::Occupied(mut relayed) = headers.entry(RELAYED_HEADER) {
+        relayed
+            .iter_mut()
+            .for_each(|value| value.set_sensitive(true));
+    }
+}
+
 /// The headers that identify the caller. A public request and a request to an
 /// anchored peer carry none of the request's own, on every lane. A request
 /// pinned to a peer set sends `authorization` and [`RELAYED_HEADER`] alone,

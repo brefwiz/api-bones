@@ -11,7 +11,10 @@
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
-use api_bones::connect::{ErrorInfo, MAX_ERROR_INFOS, PlanRequirement, ValidationFailureDetail};
+use api_bones::connect::{
+    ErrorInfo, MAX_ERROR_INFOS, PLAN_REQUIREMENT_TYPE, PlanRequirement, RetryInfo,
+    ValidationFailureDetail,
+};
 use api_bones_page::{Page, Total, TotalKind};
 #[cfg(any(
     test,
@@ -24,6 +27,7 @@ use api_bones_transport::{
 };
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
+use connectrpc::{ConnectError, ErrorCode, ErrorDetail};
 
 use crate::BOUNDARY;
 use crate::error::{Arg, Error, PageKind};
@@ -546,6 +550,46 @@ fn error_of(wire: &pb::CallError) -> Error {
         .with_wire(wire.wire.as_option().and_then(socket_facts_of))
 }
 
+/// What `wire`, the refusal a host's credential source answered, says under
+/// `code`. The page and the socket facts are not read: nothing was sent.
+fn refusal_of(wire: &pb::CallError, code: ErrorCode) -> ConnectError {
+    let said = error_of(wire);
+    let mut infos = said.error_infos().to_vec();
+    // A host that states the identity alone: it travels as an `ErrorInfo`.
+    if wire.infos.is_empty() && (!wire.emitter.is_empty() || wire.code != wire.platform) {
+        infos.extend(error_info_of(&bones::ErrorInfo {
+            code: wire.code.clone(),
+            emitter: wire.emitter.clone(),
+            args: wire.args.clone(),
+            ..bones::ErrorInfo::default()
+        }));
+    }
+    let mut refusal = ConnectError::new(code, wire.message.clone());
+    refusal
+        .details
+        .extend(infos.iter().map(ErrorInfo::to_detail));
+    refusal.details.extend(
+        said.violations()
+            .iter()
+            .filter_map(|violation| violation.to_detail().ok()),
+    );
+    if let Some(wait) = said.retry_after() {
+        refusal.details.push(RetryInfo::new(wait).to_detail());
+    }
+    // One that could not be read still keeps the refusal from a retry.
+    if said.plan_refused() {
+        refusal.details.push(said.plan_requirement().map_or_else(
+            || ErrorDetail {
+                type_url: PLAN_REQUIREMENT_TYPE.to_owned(),
+                value: None,
+                debug: None,
+            },
+            PlanRequirement::to_detail,
+        ));
+    }
+    refusal
+}
+
 fn total(total: Total) -> bones::Total {
     use bones::total::Kind;
     bones::Total {
@@ -676,7 +720,9 @@ pub fn encode_build_info(name: &str, version: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
-pub use host::{credential_answer, credential_read, span_end, span_start, span_started};
+pub use host::{
+    credential_answer, credential_read, credential_refusal, span_end, span_start, span_started,
+};
 
 /// The `bones.sdk.v1.FormatResult` bytes of an error's message in a locale:
 /// `text` with an optional `hint`.
@@ -711,13 +757,14 @@ pub fn encode_format_refused(rule: &str) -> Vec<u8> {
 mod host {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use api_bones_batch::{Credential, Identity};
+    use api_bones_batch::{Credential, Identity, source_refusal};
     use buffa::Message as _;
     use buffa_types::google::protobuf::Timestamp;
     use connectrpc::ConnectError;
     use serde_json::Value;
 
     use super::pb;
+    use crate::error::Error;
     use crate::span::{Attributes, SpanEnd, SpanKind, SpanStart, SpanStarted, SpanStatus};
 
     /// A Unix-epoch millisecond count as a timestamp; a count that is not a
@@ -840,12 +887,26 @@ mod host {
         .encode_to_vec())
     }
 
+    /// What a credential object of the core answers a host that asks it and
+    /// whose source marked its refusal, as the bytes of a
+    /// `bones.sdk.v1.CredentialAnswer`.
+    #[must_use]
+    pub fn credential_refusal(refusal: &Error) -> Vec<u8> {
+        use pb::credential_answer::Answer;
+        pb::CredentialAnswer {
+            answer: Some(Answer::Refusal(Box::new(super::call_error(refusal)))),
+            ..pb::CredentialAnswer::default()
+        }
+        .encode_to_vec()
+    }
+
     /// What a host answered when the core asked for its credential.
     ///
     /// # Errors
     /// `failed_precondition` when the bytes are not a
     /// `bones.sdk.v1.CredentialAnswer` or the answer names no
-    /// credential: nothing is sent as an unknown caller.
+    /// credential: nothing is sent as an unknown caller. A refusal answer is
+    /// its refusal, marked with `source_refusal`.
     pub fn credential_read(bytes: &[u8]) -> Result<Credential, ConnectError> {
         use pb::credential_answer::Answer;
         let answer = pb::CredentialAnswer::decode_from_slice(bytes).map_err(|error| {
@@ -869,6 +930,17 @@ mod host {
                     headers,
                 })
             }
+            Some(Answer::Refusal(refusal)) => Err(refusal
+                .connect_code
+                .parse::<connectrpc::ErrorCode>()
+                .map_or_else(
+                    |()| {
+                        crate::error::sdk_refusal(
+                            "the host's credential refusal names no Connect code",
+                        )
+                    },
+                    |code| source_refusal(super::refusal_of(&refusal, code)),
+                )),
             None => Err(crate::error::sdk_refusal(
                 "the host's credential answer names no credential",
             )),
@@ -1728,5 +1800,139 @@ mod tests {
             back[0].is_err(),
             "an item that does not decode is its own refusal"
         );
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use api_bones::connect::{
+        ErrorInfo, PlanRequirement, ValidationFailureDetail, carries_plan_requirement, error_info,
+        is_source_refusal, plan_requirement_of as required_by, retry_after, source_refusal,
+        violations_of, with_error_info, with_retry_after,
+    };
+    use api_bones_batch::{Credential, CredentialAsk};
+    use buffa::Message as _;
+    use connectrpc::{ConnectError, ErrorCode};
+
+    use super::{credential_read, pb};
+    use crate::__private::object_credential;
+
+    async fn answered(error: ConnectError) -> Result<Vec<u8>, crate::error::Error> {
+        let source = Arc::new(move |_: CredentialAsk| {
+            let error = error.clone();
+            async move { Err::<Credential, _>(error) }
+        });
+        object_credential(source, false).await
+    }
+
+    fn read(refusal: pb::CallError) -> ConnectError {
+        let bytes = pb::CredentialAnswer {
+            answer: Some(pb::credential_answer::Answer::Refusal(Box::new(refusal))),
+            ..pb::CredentialAnswer::default()
+        }
+        .encode_to_vec();
+        credential_read(&bytes).expect_err("a refusal")
+    }
+
+    #[tokio::test]
+    async fn a_marked_refusal_crosses_the_boundary_and_stays_marked() {
+        let info = ErrorInfo {
+            code: "SEATS_SPENT".to_owned(),
+            emitter: "widgets".to_owned(),
+            ..ErrorInfo::default()
+        }
+        .with_arg("seats", 3_i64)
+        .expect("valid arg");
+        let violation = ValidationFailureDetail {
+            field: "/seats".to_owned(),
+            message: "too many".to_owned(),
+            rule: "maximum".to_owned(),
+            ..ValidationFailureDetail::default()
+        };
+        let refused = with_retry_after(
+            with_error_info(ConnectError::resource_exhausted("no seat"), &info)
+                .with_detail(violation.to_detail().expect("bounds")),
+            Duration::from_secs(4),
+        );
+        let bytes = answered(source_refusal(refused)).await.expect("an answer");
+        let read = credential_read(&bytes).expect_err("a refusal");
+        assert!(is_source_refusal(&read));
+        assert_eq!(read.code, ErrorCode::ResourceExhausted);
+        assert_eq!(read.message.as_deref(), Some("no seat"));
+        assert_eq!(error_info(&read), Some(info));
+        assert_eq!(violations_of(&read), vec![violation]);
+        assert_eq!(retry_after(&read), Some(Duration::from_secs(4)));
+        assert!(!carries_plan_requirement(&read));
+    }
+
+    #[tokio::test]
+    async fn an_unmarked_failure_is_no_refusal_answer() {
+        answered(ConnectError::unauthenticated("signed out"))
+            .await
+            .expect_err("rejected");
+    }
+
+    #[test]
+    fn an_identity_stated_without_infos_travels_as_an_error_info() {
+        let read = read(pb::CallError {
+            code: "SESSION_ENDED".to_owned(),
+            emitter: "widgets".to_owned(),
+            platform: "UNAUTHORIZED".to_owned(),
+            connect_code: "unauthenticated".to_owned(),
+            ..pb::CallError::default()
+        });
+        assert!(is_source_refusal(&read));
+        let info = error_info(&read).expect("info");
+        assert_eq!(
+            (info.code.as_str(), info.emitter.as_str()),
+            ("SESSION_ENDED", "widgets")
+        );
+    }
+
+    #[test]
+    fn a_platform_code_alone_carries_no_detail() {
+        let read = read(pb::CallError {
+            code: "UNAUTHORIZED".to_owned(),
+            platform: "UNAUTHORIZED".to_owned(),
+            connect_code: "unauthenticated".to_owned(),
+            ..pb::CallError::default()
+        });
+        assert!(is_source_refusal(&read));
+        assert!(read.details.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_without_a_connect_code_refuses_the_answer() {
+        for connect_code in ["", "ok", "teapot"] {
+            let read = read(pb::CallError {
+                code: "SESSION_ENDED".to_owned(),
+                connect_code: connect_code.to_owned(),
+                ..pb::CallError::default()
+            });
+            assert!(crate::error::is_sdk_refusal(&read), "{connect_code:?}");
+            assert!(!is_source_refusal(&read), "{connect_code:?}");
+        }
+    }
+
+    #[test]
+    fn a_plan_requirement_crosses_readable_or_not() {
+        let refusal = |requirement: Option<&PlanRequirement>| pb::CallError {
+            connect_code: "permission_denied".to_owned(),
+            plan_requirement: requirement
+                .map(|requirement| super::plan_requirement(requirement).expect("a requirement"))
+                .unwrap_or_default()
+                .into(),
+            ..pb::CallError::default()
+        };
+        let unreadable = read(refusal(None));
+        assert!(carries_plan_requirement(&unreadable));
+        assert_eq!(required_by(&unreadable), None);
+
+        let requirement = PlanRequirement::not_included("widgets", "exports");
+        let readable = read(refusal(Some(&requirement)));
+        assert_eq!(required_by(&readable), Some(requirement));
     }
 }

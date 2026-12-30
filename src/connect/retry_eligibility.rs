@@ -29,6 +29,7 @@ use std::time::SystemTime;
 
 use super::Idempotency;
 use super::plan_requirement::carries_plan_requirement;
+use super::source_refusal::is_honoured_refusal;
 use crate::retry::{RetryAfter, RetryPolicy};
 
 /// A peer refusal this client raised itself, in the `source()` chain of the
@@ -201,6 +202,10 @@ pub(super) fn note_throttle_retry(
 /// - an `Unavailable` while the attempt count is below `retries`, unless it is
 ///   a [`LocalPeerRefusal`].
 ///
+/// A refusal a credential source marked
+/// ([`source_refusal`](super::source_refusal)) and a read honoured is never
+/// retried.
+///
 /// Each wait is the server's retry-after (none for `Unavailable`) plus a
 /// jittered exponential backoff from [`RetryPolicy::next_delay_jittered`],
 /// slept with [`api_bones_rt::sleep`]. A wait that reaches the remaining
@@ -251,7 +256,9 @@ where
         };
         let server_wait = throttle_wait(&error);
         let throttled = server_wait.is_some();
-        let eligible = if throttled {
+        let eligible = if is_honoured_refusal(&error) {
+            false
+        } else if throttled {
             attempt < THROTTLE_RETRIES
         } else {
             attempt < retries
@@ -394,11 +401,13 @@ pub fn is_connection_write_failure(error: &ConnectError) -> bool {
 /// safest replay there is; `Unavailable` can reach the client after the server
 /// accepted the call, which is why callers of non-idempotent RPCs must still
 /// decide for themselves (see the module note on the missing policy artifact).
-/// A [`LocalPeerRefusal`] is never replayable.
+/// A [`LocalPeerRefusal`] is never replayable, nor is a credential source's
+/// honoured refusal.
 #[must_use]
 pub fn is_replayable_transport_failure(error: &ConnectError) -> bool {
-    (is_unprompted_retryable(error.code) && !is_local_peer_refusal(error))
-        || is_connection_write_failure(error)
+    !is_honoured_refusal(error)
+        && ((is_unprompted_retryable(error.code) && !is_local_peer_refusal(error))
+            || is_connection_write_failure(error))
 }
 
 /// Re-code a failure that never reached the server as `Unavailable`.

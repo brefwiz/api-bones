@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use api_bones::connect::error_info;
 use api_bones_batch::{
     BATCH_IDENTITY_CHANGED, Credential, CredentialAsk, CredentialFuture, CredentialGuard,
-    CredentialSource, RefreshGuard, unanswered,
+    CredentialSource, RefreshGuard, source_failure,
 };
 use api_bones_page::{CacheIdentity, IdentityFn, RevisionCache};
 use api_bones_rt::{BoxStream, MaybeSend};
@@ -20,7 +20,8 @@ use crate::error::{Error, is_sdk_refusal};
 /// One read of the credential source: the one place a read error becomes the
 /// fixed `unanswered()` refusal, so none of the source's text reaches the
 /// caller. Only the SDK's own refusals of a host answer it cannot read, which
-/// carry the crate-private marker no source can set, pass through unchanged.
+/// carry the crate-private marker no source can set, pass through unchanged,
+/// and a refusal the source marked with `source_refusal` is honoured.
 ///
 /// # Errors
 /// The SDK's own `FAILED_PRECONDITION` refusal; `SERVICE_UNAVAILABLE` ("could
@@ -38,7 +39,7 @@ fn unreadable(error: ConnectError) -> ConnectError {
     if is_sdk_refusal(&error) {
         error
     } else {
-        unanswered()
+        source_failure(error)
     }
 }
 

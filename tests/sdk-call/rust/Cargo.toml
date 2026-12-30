@@ -59,6 +59,8 @@ api-bones-test-service-opener = { path = "../../l2-opener", features = ["uniffi"
 cucumber = "0.23"
 # The platform BDD runner of the literal step target.
 brefwiz-cucumber-steps = { version = "0.21.0", registry = "brefwiz" }
+# The message types the source-refusal server is written over.
+buffa = { version = "0.9", features = ["json"] }
 
 [[test]]
 name = "sdk_call_direct"
@@ -186,6 +188,11 @@ harness = false
 [[test]]
 name = "sdk_locale"
 path = "tests/literal_sdk_locale.rs"
+harness = false
+
+[[test]]
+name = "sdk_source_refusal"
+path = "tests/literal_sdk_source_refusal.rs"
 harness = false
 
 [[test]]

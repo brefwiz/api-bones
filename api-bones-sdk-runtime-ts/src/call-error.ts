@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { fromBinary } from "@bufbuild/protobuf";
-import { timestampDate } from "@bufbuild/protobuf/wkt";
-import type { ErrorArg as ErrorArgMessage } from "./generated/bones/v1/errors_pb.js";
+import { create, fromBinary } from "@bufbuild/protobuf";
+import { DurationSchema, timestampDate, timestampFromDate, type Duration } from "@bufbuild/protobuf/wkt";
+import { ErrorArgSchema, ValidationFailureSchema, type ErrorArg as ErrorArgMessage } from "./generated/bones/v1/errors_pb.js";
+import { PlanRequirementSchema } from "./generated/bones/v1/plan_requirement_pb.js";
 import { CallErrorSchema, PageFailure_Kind, WireFacts_CertificateFault, WireFacts_ErrorCode, WireFacts_Stage, type CallError, type PresentedIdentity as PresentedIdentityMessage, type WireFacts as WireFactsMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
 import { BonesError, PageError, type CertificateFault, type ErrorArg, type PageErrorKind, type PresentedIdentity, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 
@@ -137,6 +138,49 @@ export function errorOf(message: CallError): BonesError | PageError {
     deliveredPages: message.page.deliveredPages,
     deliveredItems: Number(message.page.deliveredItems),
   });
+}
+
+/** The `bones.v1.ErrorArg` that revives to `value`. */
+function argMessage(value: ErrorArg): ErrorArgMessage {
+  if (typeof value === "string") return create(ErrorArgSchema, { value: { case: "string", value } });
+  if (typeof value === "bigint") return create(ErrorArgSchema, { value: { case: "int64", value } });
+  if (typeof value === "number") return create(ErrorArgSchema, { value: { case: "double", value } });
+  return create(ErrorArgSchema, { value: { case: "timestamp", value: timestampFromDate(value) } });
+}
+
+function argMessages(args: Readonly<Record<string, ErrorArg>>): Record<string, ErrorArgMessage> {
+  return Object.fromEntries(Object.entries(args).map(([name, value]) => [name, argMessage(value)]));
+}
+
+/** `milliseconds` as a `google.protobuf.Duration`; `undefined` when it names no wait. */
+function durationOf(milliseconds: number | null): Duration | undefined {
+  if (milliseconds === null || !Number.isFinite(milliseconds) || milliseconds < 0) return undefined;
+  return create(DurationSchema, { seconds: BigInt(Math.trunc(milliseconds / 1000)), nanos: Math.trunc((milliseconds % 1000) * 1_000_000) });
+}
+
+/**
+ * The `bones.sdk.v1.CallError` that states `error` to the core: its `call`,
+ * with the arguments, violations and wait that an error built in TypeScript
+ * holds beside it. The page failure and the socket facts are left out. A plan
+ * requirement that could not be read is stated as an unreadable one, so the
+ * refusal stays one that no wait cures.
+ */
+export function callErrorOf(error: BonesError): CallError {
+  const { call } = error;
+  const waitable = error.connectCode === "unavailable" || error.connectCode === "resource_exhausted";
+  const unreadablePlan = call.planRequirement === undefined && waitable && !error.retryable;
+  return {
+    ...call,
+    page: undefined,
+    wire: undefined,
+    args: Object.keys(call.args).length > 0 ? call.args : argMessages(error.args),
+    violations:
+      call.violations.length > 0
+        ? call.violations
+        : error.violations.map(({ field, message, rule, args }) => create(ValidationFailureSchema, { field, message, rule, args: argMessages(args) })),
+    retryAfter: call.retryAfter ?? durationOf(error.retryAfterMs),
+    planRequirement: unreadablePlan ? create(PlanRequirementSchema) : call.planRequirement,
+  };
 }
 
 /**

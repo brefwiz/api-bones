@@ -137,6 +137,11 @@ fn is_retry_info(detail: &ErrorDetail) -> bool {
         == RETRY_INFO_TYPE
 }
 
+/// Whether `err` carries a `RetryInfo` detail that decodes.
+pub(super) fn has_retry_info(err: &ConnectError) -> bool {
+    retry_info(err).is_some()
+}
+
 /// Stamp `err` with the wait it asks of its caller.
 ///
 /// Sets `Retry-After` to [`retry_after_seconds`] of `wait`, `Cache-Control` to

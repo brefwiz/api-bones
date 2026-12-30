@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, toBinary, type MessageInitShape } from "@bufbuild/protobuf";
 import { CredentialAnswerSchema, CredentialSchema, type Credential as CredentialMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { callErrorOf } from "./call-error.js";
 import { BonesError } from "./errors.js";
 import type { JsSpanSink } from "./spans.js";
 
@@ -33,6 +34,24 @@ export interface CredentialObject {
   [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
   /** The bytes naming the peers; absent on an object that names none. */
   [credentialPeers]?(): Uint8Array;
+}
+
+/** The member a {@link sourceRefusal} holds its error under. Registered, so two copies of the runtime agree on it. */
+const sourceRefused: unique symbol = Symbol.for("@brefwiz/api-bones-sdk/source-refusal");
+
+/**
+ * What a credential function throws to have its caller read `error`. The call
+ * ends with it: nothing is sent, retried or renewed, and `onUnauthenticated` is
+ * not called. Anything else the function throws is answered with a fixed
+ * refusal, so none of its text reaches the caller. `error` is not changed.
+ */
+export function sourceRefusal(error: BonesError): Error {
+  return Object.assign(new Error("the credential source refused the call"), { [sourceRefused]: error });
+}
+
+/** The error `thrown` holds when {@link sourceRefusal} made it. */
+function refusalIn(thrown: unknown): BonesError | undefined {
+  return typeof thrown === "object" && thrown !== null ? (thrown as { readonly [sourceRefused]?: BonesError })[sourceRefused] : undefined;
 }
 
 /** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
@@ -150,6 +169,7 @@ export function installHostIoDefaults(defaults: SdkHostIoDefaults): void {
 export interface SdkSession {
   /**
    * Reject, or answer no credential, once the session has ended (sign-out); the core then drops every page it held for this session.
+   * A rejection the caller should read is thrown with {@link sourceRefusal}.
    */
   readonly credential: CredentialSource;
   /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */
@@ -279,11 +299,17 @@ export function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: strin
   if (typeof source !== "function") return { anonymous: true, ...common };
   return {
     anonymous: false,
-    credential: async (refresh, signal) =>
-      toBinary(
-        CredentialAnswerSchema,
-        create(CredentialAnswerSchema, { answer: { case: "credential", value: message(await source({ refresh, signal })) } }),
-      ),
+    credential: async (refresh, signal) => {
+      let answer: MessageInitShape<typeof CredentialAnswerSchema>["answer"];
+      try {
+        answer = { case: "credential", value: message(await source({ refresh, signal })) };
+      } catch (thrown) {
+        const refusal = refusalIn(thrown);
+        if (refusal === undefined) throw thrown;
+        answer = { case: "refusal", value: callErrorOf(refusal) };
+      }
+      return toBinary(CredentialAnswerSchema, create(CredentialAnswerSchema, { answer }));
+    },
     ...common,
   };
 }

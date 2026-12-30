@@ -1624,6 +1624,31 @@ async fn an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_ea
 }
 
 #[wasm_bindgen_test]
+async fn an_unpinned_in_fleet_call_states_its_relayed_credential_sensitive() {
+    started("an_unpinned_in_fleet_call_states_its_relayed_credential_sensitive");
+    let host = Host::install();
+    workload_showing_b(&host);
+    let transport = HttpTransport::ambient_with(shared(&Fixed::accepting(ID_OF_B)));
+    let options =
+        CallOptions::default().with_header("brefwiz-relayed-credential", "opaque-test-value");
+    call_over(&transport, FLEET, options)
+        .await
+        .expect_err("the host answers no call");
+    let calls: Vec<JsValue> = host
+        .take()
+        .into_iter()
+        .filter(|request| text_of(request, "check").is_some())
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        sent_values(&calls[0], "brefwiz-relayed-credential"),
+        ["opaque-test-value"]
+    );
+    assert!(sensitive_names(&calls[0]).contains("brefwiz-relayed-credential"));
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
 async fn an_ambient_transport_names_the_identity_current_now() {
     started("an_ambient_transport_names_the_identity_current_now");
     let host = Host::install();

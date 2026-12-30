@@ -185,3 +185,12 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
     When the Swift wrapper is generated
     Then the generation succeeded
     And no written file names "seededPageSize"
+
+  @state:happy
+  Scenario: A host states the refusal its caller is to read
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    When the Swift wrapper is generated
+    Then the generation succeeded
+    And the errors source declares "public func sourceRefusal(_ error: ApiBonesError) throws -> Data {"
+    And the errors source declares "answer.refusal = refusal"
+    And the errors source declares "public func sourceRefusal(code: String, emitter: String, platform: String, connectCode: String, message: String) throws -> Data {"

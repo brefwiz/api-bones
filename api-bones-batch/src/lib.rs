@@ -49,6 +49,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub use admit::{Admission, MAX_QUEUED_CHUNKS, MAX_WIRE_IN_FLIGHT, Permit};
+pub use api_bones::connect::{is_honoured_refusal, is_source_refusal, source_refusal};
 pub use chunk::{MAX_ITEMS, MAX_REQUEST_BYTES};
 pub use coalesce::{Coalescer, GetPlan, SingleFn};
 pub use grouped::{
@@ -56,7 +57,8 @@ pub use grouped::{
 };
 pub use item_error::{
     BATCH_IDENTITY_CHANGED, BATCH_ITEM_TOO_LARGE, BATCH_RESPONSE_MISMATCH, BATCH_TOO_LARGE,
-    ItemErrorParts, is_never_retried, item_error_to_connect, refused_credential, unanswered,
+    ItemErrorParts, is_never_retried, item_error_to_connect, refused_credential, source_failure,
+    unanswered,
 };
 pub use items::{ItemsSpec, run_items};
 pub use key::{

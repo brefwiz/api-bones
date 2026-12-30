@@ -17,6 +17,7 @@ use http::header::{HeaderName, IF_NONE_MATCH};
 use crate::item_error::{is_identity_changed, is_unanswered, refused_credential};
 use crate::key::{CallHeaders, CredentialGuard};
 use crate::{Batched, Boxed, header_hash};
+use api_bones::connect::is_honoured_refusal;
 
 /// Server answer header: the cached revision chain is still current.
 pub const BONES_NOT_MODIFIED: HeaderName = HeaderName::from_static("bones-not-modified");
@@ -116,12 +117,14 @@ impl<C> Batched<C> {
                     .await
                 }
                 .await;
-                // A refused credential, a changed identity or a source that
-                // cannot answer ends the chain the cache holds for the walk.
+                // A refused credential, a changed identity, or a source that
+                // cannot answer or refuses ends the chain the cache holds for
+                // the walk.
                 if result.as_ref().is_err_and(|error| {
                     refused_credential(&*wire.credentials, error)
                         || is_identity_changed(error)
                         || is_unanswered(error)
+                        || is_honoured_refusal(error)
                 }) {
                     cache.clear();
                 }
@@ -138,7 +141,9 @@ impl<C> Batched<C> {
             &canonical,
         )
         .refusals(Arc::new(move |error: &ConnectError| {
-            refused_credential(&*credentials, error) || is_identity_changed(error)
+            refused_credential(&*credentials, error)
+                || is_identity_changed(error)
+                || is_honoured_refusal(error)
         }))
     }
 }

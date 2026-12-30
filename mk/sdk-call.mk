@@ -271,7 +271,7 @@ sdk-call-run-kotlin:
 	JAVA_OPTS=-Xmx3g kotlinc -nowarn -cp "$(SDK_CALL_CP)$(SDK_CALL_WORK)/kotlin/classes" -d $(SDK_CALL_WORK)/kotlin/package.jar "$$wrapper" $(SDK_CALL_WORK)/kotlin/proto-kotlin; \
 	mkdir -p $(SDK_CALL_WORK)/kotlin/native/linux-x86-64 && cp "$$lib" $(SDK_CALL_WORK)/kotlin/native/linux-x86-64/; \
 	jar uf $(SDK_CALL_WORK)/kotlin/package.jar -C $(SDK_CALL_WORK)/kotlin/native .; \
-	JAVA_OPTS=-Xmx3g kotlinc -nowarn -cp "$(SDK_CALL_CP)$(SDK_CALL_WORK)/kotlin/package.jar:$(SDK_CALL_WORK)/kotlin/classes" -d $(SDK_CALL_WORK)/kotlin/tests $(SDK_CALL_ROOT)/kotlin/generated $(SDK_CALL_ROOT)/native/SegmentsTest.kt; \
+	JAVA_OPTS=-Xmx3g kotlinc -nowarn -cp "$(SDK_CALL_CP)$(SDK_CALL_WORK)/kotlin/package.jar:$(SDK_CALL_WORK)/kotlin/classes" -d $(SDK_CALL_WORK)/kotlin/tests $(SDK_CALL_ROOT)/kotlin/generated $(SDK_CALL_ROOT)/native/SegmentsTest.kt $(SDK_CALL_ROOT)/native/SourceRefusalTest.kt; \
 	$(call SDK_CALL_ENV,kotlin) SDK_CALL_ARTIFACT_KIND=jar SDK_CALL_ARTIFACT_SHA256=$$(sha256sum $(SDK_CALL_WORK)/kotlin/package.jar | cut -d' ' -f1) \
 		SDK_CALL_GENERATED_SHA256=$$(cat $$(find $(SDK_CALL_ROOT)/kotlin/generated -type f | LC_ALL=C sort) | sha256sum | cut -d' ' -f1) \
 		java -cp "$(SDK_CALL_CP)$(SDK_CALL_WORK)/kotlin/package.jar:$(SDK_CALL_WORK)/kotlin/classes:$(SDK_CALL_WORK)/kotlin/tests" org.junit.runner.JUnitCore $$(cd $(SDK_CALL_WORK)/kotlin/tests && find . -name '*Test.class' | sed 's|^\./||; s|\.class$$||; s|/|.|g')

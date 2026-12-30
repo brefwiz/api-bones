@@ -30,6 +30,31 @@ private fun FfiException.callBytes(): ByteArray = when (this) {
     is FfiException.Call -> bytes
 }
 
+/**
+ * What `FfiHost.credential` answers to have the caller read `error`: the call
+ * ends with it, and nothing is sent, retried or renewed. Anything `credential`
+ * throws stays masked.
+ */
+fun sourceRefusal(error: ApiBonesError): ByteArray =
+    bones.sdk.v1.Boundary.CredentialAnswer.newBuilder()
+        .setRefusal(error.call.toBuilder().clearPage().clearWire())
+        .build()
+        .toByteArray()
+
+/** [sourceRefusal] for a refusal the host states itself; `connectCode` is a Connect code such as `unauthenticated`. */
+fun sourceRefusal(code: String, emitter: String, platform: String, connectCode: String, message: String): ByteArray =
+    sourceRefusal(
+        ApiBonesError.Call(
+            bones.sdk.v1.Boundary.CallError.newBuilder()
+                .setCode(code)
+                .setEmitter(emitter)
+                .setPlatform(platform)
+                .setConnectCode(connectCode)
+                .setMessage(message)
+                .build(),
+        ),
+    )
+
 /** The core's `HANDLE_RELEASED`: a call on an object, or with one, that was released. */
 internal fun releasedError(): ApiBonesError = ApiBonesError.Call(
     bones.sdk.v1.Boundary.CallError.newBuilder()

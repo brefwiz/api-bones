@@ -80,6 +80,7 @@ mod retry_after;
 mod retry_eligibility;
 mod scoped;
 mod sends_through;
+mod source_refusal;
 pub mod stream_control;
 #[cfg(test)]
 mod test_capture;
@@ -134,6 +135,9 @@ pub use retry_eligibility::{
 };
 pub use scoped::{CallCredential, ScopeCall, ScopedClient, TokenInjector};
 pub use sends_through::SendsThrough;
+#[doc(hidden)]
+pub use source_refusal::honour_source_refusal;
+pub use source_refusal::{is_honoured_refusal, is_source_refusal, source_refusal};
 pub use stream_control::{
     CONTROL_FIELD_JSON_NAME, MalformedControl, STREAM_CONTROL_FIELD_NUMBER, STREAM_CONTROL_HEADER,
     STREAM_CONTROL_HEADER_VALUE, STREAM_KEEPALIVE_FIELD_NUMBER, STREAM_KEEPALIVE_HEADER,

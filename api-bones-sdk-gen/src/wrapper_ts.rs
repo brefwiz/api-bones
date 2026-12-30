@@ -2909,7 +2909,7 @@ fn types_ts(license: &str) -> String {
 fn errors_ts(errors: &[ErrorCodes], license: &str) -> String {
     let mut out = header(license);
     out.push_str(
-        "export { BonesError, PageError, isCursorRejected } from \"@brefwiz/api-bones-sdk-runtime\";\n",
+        "export { BonesError, PageError, isCursorRejected, sourceRefusal } from \"@brefwiz/api-bones-sdk-runtime\";\n",
     );
     if !errors.is_empty() {
         out.push_str("import { BonesError } from \"@brefwiz/api-bones-sdk-runtime\";\n");
@@ -6344,7 +6344,10 @@ impl C {
             &error_codes(&model, &testkit::contract(), "svc").expect("codes"),
             "MIT",
         );
-        assert!(errors.contains("export { BonesError, PageError, isCursorRejected } from"));
+        assert!(
+            errors
+                .contains("export { BonesError, PageError, isCursorRejected, sourceRefusal } from")
+        );
         for wanted in [
             "export type WidgetErrorCode = \"GONE\" | \"BUSY\";",
             "import { BonesError } from",

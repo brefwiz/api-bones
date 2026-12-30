@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use api_bones::connect::SendsThrough;
+use api_bones::connect::{SendsThrough, is_honoured_refusal};
 use api_bones_batch::{BONES_LIST_CACHE, CREDENTIAL_HEADERS, Credential, HeaderPair};
 use api_bones_page::ListMetadata;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
@@ -73,6 +73,10 @@ impl AttemptWire {
     /// its own is left as it is. A stream the Node lane knows the peer reset
     /// ends in the native transport's words for it.
     pub(crate) fn attach(&self, error: ConnectError) -> ConnectError {
+        // A credential source's refusal is no answer of this send.
+        if is_honoured_refusal(&error) {
+            return error;
+        }
         if let Some(facts) = self.hop_facts(&error) {
             return with_sdk_wire(error, facts);
         }

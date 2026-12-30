@@ -12,6 +12,14 @@ import { BonesError, PageError } from "./errors.js";
  */
 export declare function errorOf(message: CallError): BonesError | PageError;
 /**
+ * The `bones.sdk.v1.CallError` that states `error` to the core: its `call`,
+ * with the arguments, violations and wait that an error built in TypeScript
+ * holds beside it. The page failure and the socket facts are left out. A plan
+ * requirement that could not be read is stated as an unreadable one, so the
+ * refusal stays one that no wait cures.
+ */
+export declare function callErrorOf(error: BonesError): CallError;
+/**
  * The error a caller sees for what a Rust export rejected with. The core
  * rejects with `bones.sdk.v1.CallError` bytes only: those are revived into
  * their error class, and anything else (a host failure, an abort) is given
@@ -858,6 +866,18 @@ export type CredentialAnswer = Message<"bones.sdk.v1.CredentialAnswer"> & {
          */
         value: Credential;
         case: "credential";
+    } | {
+        /**
+         * The refusal the host's credential source means its caller to see. The
+         * call ends with it: nothing is sent, nothing is retried or renewed.
+         * `page` and `wire` are not read; a `connect_code` that is absent or
+         * unknown is a refusal of the answer itself. A core that does not know
+         * this arm refuses the call.
+         *
+         * @generated from field: bones.sdk.v1.CallError refusal = 3;
+         */
+        value: CallError;
+        case: "refusal";
     } | {
         case: undefined;
         value?: undefined;
@@ -3558,6 +3578,7 @@ export type Redactions = Readonly<Record<string, RedactedMessage>>;
  */
 export declare function sealRedacted<T>(table: Redactions, message: T): T;
 // ===== ./session.d.ts =====
+import { BonesError } from "./errors.js";
 import type { JsSpanSink } from "./spans.js";
 /** The boundary version this runtime speaks; a core built for another version refuses to construct a client. */
 export declare const RUNTIME_BOUNDARY = 3;
@@ -3584,6 +3605,13 @@ export interface CredentialObject {
     /** The bytes naming the peers; absent on an object that names none. */
     [credentialPeers]?(): Uint8Array;
 }
+/**
+ * What a credential function throws to have its caller read `error`. The call
+ * ends with it: nothing is sent, retried or renewed, and `onUnauthenticated` is
+ * not called. Anything else the function throws is answered with a fixed
+ * refusal, so none of its text reaches the caller. `error` is not changed.
+ */
+export declare function sourceRefusal(error: BonesError): Error;
 /** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
 export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>) | CredentialObject;
 /** A synchronous key/value store the host owns; the core decides every key and value. */
@@ -3679,6 +3707,7 @@ export declare function installHostIoDefaults(defaults: SdkHostIoDefaults): void
 export interface SdkSession {
     /**
      * Reject, or answer no credential, once the session has ended (sign-out); the core then drops every page it held for this session.
+     * A rejection the caller should read is thrown with {@link sourceRefusal}.
      */
     readonly credential: CredentialSource;
     /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */

@@ -2,7 +2,10 @@
 //! `bones.v1.ItemError` as the `ConnectError` the single call raises, and the
 //! errors the runtime raises itself.
 
-use api_bones::connect::{ErrorInfo, ValidationFailureDetail, with_error_info};
+use api_bones::connect::{
+    ErrorInfo, ValidationFailureDetail, honour_source_refusal, is_honoured_refusal,
+    is_source_refusal, with_error_info,
+};
 use api_bones_transport::identity::PEER_SET_UNANCHORED;
 use connectrpc::{ConnectError, ErrorCode};
 
@@ -111,6 +114,14 @@ pub fn unanswered() -> ConnectError {
 
 const UNANSWERED: &str = "the host's credential source could not answer";
 
+/// What a caller is told when its credential source failed with `error`: a
+/// refusal the source marked with `source_refusal`, honoured; anything else,
+/// [`unanswered`].
+#[must_use]
+pub fn source_failure(error: ConnectError) -> ConnectError {
+    honour_source_refusal(error).unwrap_or_else(|_| unanswered())
+}
+
 /// Whether `error` is the fixed refusal for a credential source that could not
 /// answer.
 pub(crate) fn is_unanswered(error: &ConnectError) -> bool {
@@ -131,19 +142,24 @@ pub(crate) fn is_identity_changed(error: &ConnectError) -> bool {
 
 /// Whether `error` is a server refusing the credential `source` sent it: an
 /// `unauthenticated` answer, as opposed to the SDK refusing a changed
-/// identity, that the source claims.
+/// identity, that the source claims. A credential source's own refusal is
+/// never one.
 #[must_use]
 pub fn refused_credential(source: &dyn CredentialSource, error: &ConnectError) -> bool {
     error.code == ErrorCode::Unauthenticated
         && !is_identity_changed(error)
+        && !is_source_refusal(error)
+        && !is_honoured_refusal(error)
         && source.refuses_credential(error)
 }
 
-/// Whether a failed chunk may be retried by a retry policy: `unauthenticated`
-/// and an identity change never are.
+/// Whether a failed chunk may be retried by a retry policy: `unauthenticated`,
+/// an identity change and a credential source's honoured refusal never are.
 #[must_use]
 pub fn is_never_retried(error: &ConnectError) -> bool {
-    error.code == ErrorCode::Unauthenticated || is_identity_changed(error)
+    error.code == ErrorCode::Unauthenticated
+        || is_identity_changed(error)
+        || is_honoured_refusal(error)
 }
 
 #[cfg(test)]
@@ -264,6 +280,23 @@ mod tests {
         assert!(is_unanswered(&error));
         assert!(!is_unanswered(&ConnectError::unavailable("down")));
         assert!(!is_unanswered(&identity_changed()));
+    }
+
+    #[test]
+    fn a_marked_source_failure_is_honoured_and_any_other_is_unanswered() {
+        use api_bones::connect::source_refusal;
+
+        let refusal = source_failure(source_refusal(ConnectError::unauthenticated("signed out")));
+        assert!(is_honoured_refusal(&refusal));
+        assert_eq!(refusal.message.as_deref(), Some("signed out"));
+        assert!(is_never_retried(&refusal));
+        assert!(!refused_credential(&crate::key::Anonymous, &refusal));
+
+        assert!(is_unanswered(&source_failure(
+            ConnectError::unauthenticated("signed out")
+        )));
+        // A nested call's refusal returned as it is.
+        assert!(is_unanswered(&source_failure(refusal)));
     }
 
     #[test]

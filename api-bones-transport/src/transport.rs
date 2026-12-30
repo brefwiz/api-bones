@@ -602,7 +602,9 @@ impl HttpTransport {
                 pin.write_carried(&mut head.headers);
             }
         }
-        // Sensitive: printed as such and never indexed by HPACK.
+        // Sensitive: printed as such and never indexed by HPACK. A relayed
+        // credential is marked in every mode.
+        crate::mark_relayed(&mut head.headers);
         if self.mode.hides_authorization()
             && let http::header::Entry::Occupied(mut authorization) =
                 head.headers.entry(http::header::AUTHORIZATION)
@@ -1074,6 +1076,20 @@ mod tests {
             format!("{transport:?}"),
             r#"HttpTransport { mode: "operator", .. }"#
         );
+    }
+
+    #[tokio::test]
+    async fn a_requests_own_relayed_credential_leaves_marked_sensitive() {
+        let (mut head, ()) = Request::post("http://peer:8080/a.B/C")
+            .header(crate::RELAYED_HEADER, "value")
+            .header(crate::RELAYED_HEADER, "other")
+            .body(())
+            .expect("request")
+            .into_parts();
+        HttpTransport::h2c().dress(&mut head);
+        let sent: Vec<_> = head.headers.get_all(crate::RELAYED_HEADER).iter().collect();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|value| value.is_sensitive()));
     }
 
     fn bearing(uri: &str, header: (&str, &str)) -> Request<ClientBody> {
