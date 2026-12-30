@@ -940,10 +940,11 @@ fn spell(name: &str, alias: &str) -> String {
 /// The proto files whose protobuf-es output the runtime package publishes,
 /// each at its own path under the package name. A wrapper imports these from
 /// the runtime, so an application bundles one copy of them.
-pub(crate) const RUNTIME_PROTOS: [&str; 3] = [
+pub(crate) const RUNTIME_PROTOS: [&str; 4] = [
     "bones/v1/annotations.proto",
     "bones/v1/errors.proto",
     "bones/v1/pagination.proto",
+    "bones/v1/plan_requirement.proto",
 ];
 
 /// The module specifier of the protobuf-es output of the proto file `file`:

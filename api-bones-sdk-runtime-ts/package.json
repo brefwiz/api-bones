@@ -31,6 +31,10 @@
     "./bones/v1/pagination_pb.js": {
       "types": "./dist/generated/bones/v1/pagination_pb.d.ts",
       "default": "./dist/generated/bones/v1/pagination_pb.js"
+    },
+    "./bones/v1/plan_requirement_pb.js": {
+      "types": "./dist/generated/bones/v1/plan_requirement_pb.d.ts",
+      "default": "./dist/generated/bones/v1/plan_requirement_pb.js"
     }
   },
   "files": [

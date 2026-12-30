@@ -73,6 +73,7 @@ mod i18n;
 mod keepalive;
 mod page;
 mod parse;
+mod plan_requirement;
 pub mod precondition_client;
 pub mod public_write;
 mod retry_after;
@@ -111,6 +112,12 @@ pub use get_read_client::{
 pub use keepalive::{is_keepalive_message, skip_keepalives, with_stream_keepalive};
 pub use page::{DEFAULT_LIMIT, MAX_LIMIT, OffsetPage, build_offset_page, build_page};
 pub use parse::parse_rfc3339;
+#[doc(hidden)]
+pub use plan_requirement::carries_plan_requirement;
+pub use plan_requirement::{
+    MAX_PLAN_REQUIREMENTS, PLAN_REQUIREMENT_TYPE, PlanRequirement, PlanRequirementKind,
+    plan_requirement_of,
+};
 pub use precondition_client::{
     IF_MATCH_ANY, Idempotency, PreconditionedTransport, SUPPORTED_POLICY_SCHEMA_VERSIONS,
     UnsupportedPolicySchema, index_generated_policy,

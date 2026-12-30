@@ -22,11 +22,12 @@
 use bytes::Bytes;
 use connectrpc::client::{BoxFuture, ClientBody, ClientTransport, full_body};
 use connectrpc::compression::CompressionRegistry;
-use connectrpc::{ConnectError, ErrorCode, Protocol};
+use connectrpc::{ConnectError, ErrorCode, ErrorDetail, Protocol};
 use core::time::Duration;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::{BodyExt as _, Either, Full, Limited};
+use serde::Deserialize as _;
 
 use super::retry_eligibility::{
     Stop, THROTTLE_RETRIES, backoff_policy, next_wait, no_jitter, past_deadline, random_sample,
@@ -180,13 +181,14 @@ where
         .await
         .map_err(|error| ConnectError::unavailable(format!("unreadable refusal: {error}")))?
         .to_bytes();
-    let code = refusal_code(&unpacked(encoding.as_deref(), &payload));
-    let mut refusal = ConnectError::new(code, "");
+    let body = unpacked(encoding.as_deref(), &payload);
+    let mut refusal = refusal_of(&body);
     refusal
         .response_headers_mut()
         .insert(http::header::RETRY_AFTER, named);
     let response = Response::from_parts(parts, Either::Left(Full::new(payload)));
-    Ok((response, throttle_wait(&refusal)))
+    let wait = throttle_wait(&refusal);
+    Ok((response, wait))
 }
 
 /// `payload` with its content encoding undone, never past
@@ -203,12 +205,24 @@ fn unpacked(encoding: Option<&str>, payload: &Bytes) -> Bytes {
         .unwrap_or_else(|| payload.clone())
 }
 
-/// The code a Connect error body states; `Unknown` when it states none.
-fn refusal_code(body: &[u8]) -> ErrorCode {
-    serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|error| error.get("code")?.as_str()?.parse::<ConnectCode>().ok())
-        .map_or(ErrorCode::Unknown, ErrorCode::from)
+/// The refusal a Connect error body states: its code, `Unknown` when it states
+/// none, and every detail it can read.
+fn refusal_of(body: &[u8]) -> ConnectError {
+    let stated = serde_json::from_slice::<serde_json::Value>(body).unwrap_or_default();
+    let code = stated
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|code| code.parse::<ConnectCode>().ok())
+        .map_or(ErrorCode::Unknown, ErrorCode::from);
+    let mut refusal = ConnectError::new(code, "");
+    refusal.details = stated
+        .get("details")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|detail| ErrorDetail::deserialize(detail).ok())
+        .collect();
+    refusal
 }
 
 /// A throttling refusal going back to the caller, naming its wait in the
@@ -276,6 +290,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
+    use super::super::PlanRequirement;
     use super::super::test_capture::{self as capture, assert_repeats_in_caller_span};
     use super::*;
 
@@ -503,6 +518,45 @@ mod tests {
         }
     }
 
+    fn refused_for(requirement: &PlanRequirement) -> Response<Body> {
+        let body = serde_json::json!({
+            "code": "resource_exhausted",
+            "details": [requirement.to_detail()],
+        });
+        Response::builder()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .header("content-type", "application/json")
+            .header("retry-after", "0")
+            .body(Full::new(Bytes::from(body.to_string())))
+            .expect("a response")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_plan_refusal_is_sent_once() {
+        let requirement = PlanRequirement::limit_reached("scheduling", "seats", 5, 5);
+        let script = Script::new(vec![refused_for(&requirement)]);
+        let response = send(&script, unary(None)).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(script.sent().len(), 1);
+    }
+
+    /// Sends a unary call answered `refusal` then OK, and expects one repeat.
+    async fn assert_repeated_once(refusal: Response<Body>) {
+        let script = Script::new(vec![refusal, ok()]);
+        let response = send(&script, unary(None)).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(script.sent().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_with_a_malformed_requirement_is_sent_once() {
+        let nameless = PlanRequirement::limit_reached("", "seats", 5, 5);
+        let script = Script::new(vec![refused_for(&nameless)]);
+        let response = send(&script, unary(None)).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(script.sent().len(), 1);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_429_without_a_usable_retry_after_is_not_sent_again() {
         for headers in [&[][..], &[("retry-after", "soon")][..]] {
@@ -596,13 +650,11 @@ mod tests {
         assert_eq!(retry_after(&response), "6");
         assert_eq!(script.sent().len(), 1);
 
-        let script = Script::new(vec![
-            answer(StatusCode::TOO_MANY_REQUESTS, &[(TRAILER_RETRY_AFTER, "0")]),
-            ok(),
-        ]);
-        let response = send(&script, unary(None)).await.expect("answered");
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(script.sent().len(), 2);
+        assert_repeated_once(answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            &[(TRAILER_RETRY_AFTER, "0")],
+        ))
+        .await;
     }
 
     #[tokio::test(start_paused = true)]

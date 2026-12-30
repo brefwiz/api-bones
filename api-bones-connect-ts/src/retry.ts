@@ -43,6 +43,7 @@ import { isNotDelivered, isResetBeforeResponse } from "./delivery-evidence.js";
 import type { BackoffOptions } from "./backoff.js";
 import { computeBackoffDelay, resolveBackoff } from "./backoff.js";
 import type { GeneratedMethodPolicy } from "./policy.js";
+import { carriesPlanRequirement } from "./plan-requirement.js";
 
 export {
   isNotDelivered,
@@ -376,6 +377,8 @@ export function makeRetryInterceptor(opts: RetryInterceptorOptions): Interceptor
         return response;
       } catch (err) {
         if (!(err instanceof ConnectError)) throw err;
+        // Waiting does not change the organization's plan.
+        if (carriesPlanRequirement(err)) throw err;
 
         const pushbackMs = serverPushbackMs(err);
         // A throttle is refused before the handler runs, so any method is

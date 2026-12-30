@@ -118,3 +118,7 @@ if (registryServesFloor()) {
   console.log(`${RUNTIME}@${floor} is not on the registry: packing the in-tree runtime`);
   installPlannedRuntime();
 }
+
+// A wrapper import the floor runtime does not export is read off this line.
+const served = JSON.parse(readFileSync(join(laneDir, "node_modules", RUNTIME, "package.json"), "utf8"));
+console.log(`${RUNTIME}: installed ${served.version}, exports ${Object.keys(served.exports).join(" ")}`);

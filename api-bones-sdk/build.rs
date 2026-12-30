@@ -13,6 +13,7 @@ use bones_protos::write_bones_protos;
 const BOUNDARY: &str = "bones/sdk/v1/boundary.proto";
 const PAGINATION: &str = "bones/v1/pagination.proto";
 const ERRORS: &str = "bones/v1/errors.proto";
+const PLAN_REQUIREMENT: &str = "bones/v1/plan_requirement.proto";
 const ANNOTATIONS: &str = "bones/v1/annotations.proto";
 
 fn main() {
@@ -30,7 +31,7 @@ fn main() {
         .expect("write descriptor set");
 
     connectrpc_build::Config::new()
-        .files(&[BOUNDARY, PAGINATION, ERRORS, ANNOTATIONS])
+        .files(&[BOUNDARY, PAGINATION, ERRORS, PLAN_REQUIREMENT, ANNOTATIONS])
         .descriptor_set(&descriptor_set)
         .generate_json(false)
         .emit_register_fn(false)

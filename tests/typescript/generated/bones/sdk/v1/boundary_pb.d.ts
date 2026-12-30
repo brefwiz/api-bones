@@ -19,6 +19,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import type { Message } from "@bufbuild/protobuf";
 import type { ErrorArg, ErrorInfo, ValidationFailure } from "../../v1/errors_pb.js";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
+import type { PlanRequirement } from "../../v1/plan_requirement_pb.js";
 import type { Total } from "../../v1/pagination_pb.js";
 
 /**
@@ -114,6 +115,16 @@ export declare type CallError = Message<"bones.sdk.v1.CallError"> & {
    * @generated from field: repeated bones.v1.ErrorInfo infos = 11;
    */
   infos: ErrorInfo[];
+
+  /**
+   * The first well-formed PlanRequirement a refusal carried; empty, its kind
+   * unspecified, when none it carried is readable, and absent when it carried
+   * none. A refusal setting this field is never retryable, and a reader takes
+   * an empty one as no requirement.
+   *
+   * @generated from field: bones.v1.PlanRequirement plan_requirement = 12;
+   */
+  planRequirement?: PlanRequirement | undefined;
 };
 
 /**

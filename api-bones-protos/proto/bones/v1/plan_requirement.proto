@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+//
+// The plan requirement: why a product action is unavailable. A file of its own,
+// so a client that reads other error details does not carry its descriptor.
+
+syntax = "proto3";
+
+package bones.v1;
+
+// Why a product action is unavailable: the organization's plan lacks it. The
+// client turns it into a sentence and a link to the plans of `product_code`.
+//
+// It travels two ways in one shape: as an error detail beside `ErrorInfo`, whose
+// code stays the error's identity, on `FAILED_PRECONDITION` for NOT_INCLUDED and
+// `RESOURCE_EXHAUSTED` for LIMIT_REACHED; and as an optional field of a read
+// that says an action is unavailable, so the reason shows before the call. A
+// client never retries a refusal carrying it.
+//
+// Only a signed-in member of the organization whose plan is short receives it,
+// never an anonymous visitor nor another organization's guest. It never states a
+// payment, lapse or contract reason, and names no plan.
+message PlanRequirement {
+  // The product as it is sold, e.g. `scheduling`. Lower-case letters, digits
+  // and `-`, starting with a letter or digit, at most 128 characters.
+  string product_code = 1;
+
+  // The product's own key for what is short, e.g. `custom_domain`. Lower-case
+  // letters, digits, `.`, `_` and `-`, starting with a letter or digit, at
+  // most 128 characters.
+  string item = 2;
+
+  // Whether the item is not included or its limit is reached.
+  PlanRequirementKind kind = 3;
+
+  // For a reached limit, how much of the item is used.
+  optional uint64 used = 4;
+
+  // For a reached limit, how much of the item the plan allows.
+  optional uint64 allowed = 5;
+}
+
+// How the organization's plan is short of an item.
+enum PlanRequirementKind {
+  // Not said. A requirement carrying it is treated as absent.
+  PLAN_REQUIREMENT_KIND_UNSPECIFIED = 0;
+
+  // The plan does not include the item.
+  PLAN_REQUIREMENT_KIND_NOT_INCLUDED = 1;
+
+  // The plan includes the item and all it allows is used.
+  PLAN_REQUIREMENT_KIND_LIMIT_REACHED = 2;
+}

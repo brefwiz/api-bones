@@ -154,6 +154,8 @@ export declare class BonesError extends Error {
     /**
      * Whether the same call may be made again: the server was unavailable or
      * throttling. A `resource_exhausted` refusal waits {@link retryAfterMs} first.
+     * A refusal carrying a `PlanRequirement` is never retryable: waiting does not
+     * change the plan.
      */
     get retryable(): boolean;
 }
@@ -227,6 +229,7 @@ export declare function makeErrorFormatter(binding: FormatErrorBinding): (error:
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { ErrorArg, ErrorInfo, ValidationFailure } from "../../v1/errors_pb.js";
 import type { Total } from "../../v1/pagination_pb.js";
+import type { PlanRequirement } from "../../v1/plan_requirement_pb.js";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 /**
@@ -313,6 +316,13 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
      * @generated from field: repeated bones.v1.ErrorInfo infos = 11;
      */
     infos: ErrorInfo[];
+    /**
+     * The first well-formed PlanRequirement a refusal carried; absent when it
+     * carried none. Such a refusal is never retryable.
+     *
+     * @generated from field: bones.v1.PlanRequirement plan_requirement = 12;
+     */
+    planRequirement?: PlanRequirement | undefined;
 };
 /**
  * Describes the message bones.sdk.v1.CallError.
@@ -2074,7 +2084,7 @@ export declare const ErrorArgKindSchema: GenEnum<ErrorArgKind>;
 /**
  * Who a product's capability is granted to when an organization enables the
  * product. For values 1 to 3 each value includes every role of the values
- * before it. Values 4 and 5 are not ordinal: they sit outside that ordering,
+ * before it. Values 4 to 7 are not ordinal: they sit outside that ordering,
  * and readers never compare audience values numerically.
  *
  * @generated from enum bones.v1.CapabilityAudience
@@ -2119,7 +2129,24 @@ export declare enum CapabilityAudience {
      *
      * @generated from enum value: CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;
      */
-    PLATFORM_OPERATORS = 5
+    PLATFORM_OPERATORS = 5,
+    /**
+     * Granted to the `purchaser` role alone, which `admin` includes; needs no
+     * product enablement. Only a platform-organization provider declares it, and
+     * never on an approval, platform-operator or service-only `svc:` group.
+     *
+     * @generated from enum value: CAPABILITY_AUDIENCE_PURCHASERS = 6;
+     */
+    PURCHASERS = 6,
+    /**
+     * Held through membership of the organization, whatever the person's role,
+     * with no role grant and no product enablement. Only a platform-organization
+     * provider declares it, on a group whose every method is a read, and never on
+     * an approval, platform-operator or `svc:` group.
+     *
+     * @generated from enum value: CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE = 7;
+     */
+    ORGANIZATION_PEOPLE = 7
 }
 /**
  * Describes the enum bones.v1.CapabilityAudience.
@@ -3134,6 +3161,98 @@ export type OffsetPageResponse = Message<"bones.v1.OffsetPageResponse"> & {
  * @deprecated
  */
 export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
+// ===== ./generated/bones/v1/plan_requirement_pb.d.ts =====
+import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import type { Message } from "@bufbuild/protobuf";
+/**
+ * Describes the file bones/v1/plan_requirement.proto.
+ */
+export declare const file_bones_v1_plan_requirement: GenFile;
+/**
+ * Why a product action is unavailable: the organization's plan lacks it. The
+ * client turns it into a sentence and a link to the plans of `product_code`.
+ *
+ * It travels two ways in one shape: as an error detail beside `ErrorInfo`, whose
+ * code stays the error's identity, on `FAILED_PRECONDITION` for NOT_INCLUDED and
+ * `RESOURCE_EXHAUSTED` for LIMIT_REACHED; and as an optional field of a read
+ * that says an action is unavailable, so the reason shows before the call. A
+ * client never retries a refusal carrying it.
+ *
+ * Only a signed-in member of the organization whose plan is short receives it,
+ * never an anonymous visitor nor another organization's guest. It never states a
+ * payment, lapse or contract reason, and names no plan.
+ *
+ * @generated from message bones.v1.PlanRequirement
+ */
+export type PlanRequirement = Message<"bones.v1.PlanRequirement"> & {
+    /**
+     * The product as it is sold, e.g. `scheduling`. Lower-case letters, digits
+     * and `-`, starting with a letter or digit, at most 128 characters.
+     *
+     * @generated from field: string product_code = 1;
+     */
+    productCode: string;
+    /**
+     * The product's own key for what is short, e.g. `custom_domain`. Lower-case
+     * letters, digits, `.`, `_` and `-`, starting with a letter or digit, at
+     * most 128 characters.
+     *
+     * @generated from field: string item = 2;
+     */
+    item: string;
+    /**
+     * Whether the item is not included or its limit is reached.
+     *
+     * @generated from field: bones.v1.PlanRequirementKind kind = 3;
+     */
+    kind: PlanRequirementKind;
+    /**
+     * For a reached limit, how much of the item is used.
+     *
+     * @generated from field: optional uint64 used = 4;
+     */
+    used?: bigint | undefined;
+    /**
+     * For a reached limit, how much of the item the plan allows.
+     *
+     * @generated from field: optional uint64 allowed = 5;
+     */
+    allowed?: bigint | undefined;
+};
+/**
+ * Describes the message bones.v1.PlanRequirement.
+ * Use `create(PlanRequirementSchema)` to create a new message.
+ */
+export declare const PlanRequirementSchema: GenMessage<PlanRequirement>;
+/**
+ * How the organization's plan is short of an item.
+ *
+ * @generated from enum bones.v1.PlanRequirementKind
+ */
+export declare enum PlanRequirementKind {
+    /**
+     * Not said. A requirement carrying it is treated as absent.
+     *
+     * @generated from enum value: PLAN_REQUIREMENT_KIND_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * The plan does not include the item.
+     *
+     * @generated from enum value: PLAN_REQUIREMENT_KIND_NOT_INCLUDED = 1;
+     */
+    NOT_INCLUDED = 1,
+    /**
+     * The plan includes the item and all it allows is used.
+     *
+     * @generated from enum value: PLAN_REQUIREMENT_KIND_LIMIT_REACHED = 2;
+     */
+    LIMIT_REACHED = 2
+}
+/**
+ * Describes the enum bones.v1.PlanRequirementKind.
+ */
+export declare const PlanRequirementKindSchema: GenEnum<PlanRequirementKind>;
 // ===== ./index.d.ts =====
 export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type HopHeader, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
@@ -3590,7 +3709,7 @@ export interface SdkHost {
     readonly navigate: ((href: string) => void) | null;
     /** The bytes of the session's cookie jar; `null` when it names none. */
     readonly cookieJar: SdkJarStore | null;
-    /** The certificate the session calls with; `null` when it names none. */
+    /** The certificate the session calls with, or the server trust it calls under with none; `null` when it names neither. */
     readonly clientIdentity: SdkClientIdentity | SdkServerTrust | null;
     /** The session's locale source; `null` when it names none. */
     readonly locale: (() => string | null | undefined) | null;

@@ -585,3 +585,4 @@ Feature: The TypeScript SDK runtime revives errors and formats them
       | bones/v1/annotations_pb.js | bones/v1/annotations.proto | bones.v1.RequiredCapability |
       | bones/v1/errors_pb.js      | bones/v1/errors.proto      | bones.v1.ErrorArg           |
       | bones/v1/pagination_pb.js  | bones/v1/pagination.proto  | bones.v1.PageRequest        |
+      | bones/v1/plan_requirement_pb.js | bones/v1/plan_requirement.proto | bones.v1.PlanRequirement |

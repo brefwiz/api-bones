@@ -1024,12 +1024,13 @@ public enum @ERROR@: Error, Sendable {
         }
     }
 
-    /// Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `retryAfter` first.
+    /// Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `retryAfter` first. A refusal carrying a `PlanRequirement` is never retryable.
     public var retryable: Bool {
         guard case let .call(error, _) = self else {
             return false
         }
-        return error.connectCode == "unavailable" || error.connectCode == "resource_exhausted"
+        return !error.hasPlanRequirement
+            && (error.connectCode == "unavailable" || error.connectCode == "resource_exhausted")
     }
 
     /// `error` as the call failure it is, or `error` itself when it did not come from the native layer.

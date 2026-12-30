@@ -10,9 +10,9 @@ import uniffi.api_bones_test_service_l2.formatError as ffiFormatError
  * error code; the diagnostic message is for logs and is never shown to a person.
  */
 sealed class ApiBonesError(val call: bones.sdk.v1.Boundary.CallError) : Exception(call.code) {
-    /** Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `call.retryAfter` first. */
+    /** Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `call.retryAfter` first. A refusal carrying a `PlanRequirement` is never retryable. */
     val retryable: Boolean
-        get() = call.connectCode == "unavailable" || call.connectCode == "resource_exhausted"
+        get() = !call.hasPlanRequirement() && (call.connectCode == "unavailable" || call.connectCode == "resource_exhausted")
 
     /** A call that failed. */
     class Call(call: bones.sdk.v1.Boundary.CallError) : ApiBonesError(call)

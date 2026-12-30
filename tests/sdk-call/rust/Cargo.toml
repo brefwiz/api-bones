@@ -164,6 +164,11 @@ path = "tests/literal_sdk_error_violations.rs"
 harness = false
 
 [[test]]
+name = "sdk_plan_refusal"
+path = "tests/literal_sdk_plan_refusal.rs"
+harness = false
+
+[[test]]
 name = "sdk_typed_errors"
 path = "tests/literal_sdk_typed_errors.rs"
 harness = false

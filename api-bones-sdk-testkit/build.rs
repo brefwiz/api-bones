@@ -16,6 +16,8 @@ const PAGINATION: &str = "bones/v1/pagination.proto";
 #[cfg(feature = "lane")]
 const ERRORS: &str = "bones/v1/errors.proto";
 #[cfg(feature = "lane")]
+const PLAN_REQUIREMENT: &str = "bones/v1/plan_requirement.proto";
+#[cfg(feature = "lane")]
 const ANNOTATIONS: &str = "bones/v1/annotations.proto";
 
 #[cfg(not(feature = "lane"))]
@@ -47,7 +49,14 @@ fn main() {
         .expect("write descriptor set");
 
     connectrpc_build::Config::new()
-        .files(&[LANE, BOUNDARY, PAGINATION, ERRORS, ANNOTATIONS])
+        .files(&[
+            LANE,
+            BOUNDARY,
+            PAGINATION,
+            ERRORS,
+            PLAN_REQUIREMENT,
+            ANNOTATIONS,
+        ])
         .descriptor_set(&descriptor_set)
         .generate_json(false)
         .emit_register_fn(false)

@@ -61,6 +61,8 @@ mod list_collect;
 mod locale;
 #[path = "steps/object.rs"]
 mod object;
+#[path = "steps/plan_refusal.rs"]
+mod plan_refusal;
 #[path = "steps/stream.rs"]
 mod stream;
 #[path = "../../../rust/tests/steps/support.rs"]
@@ -132,6 +134,9 @@ struct Shared {
     /// The widgets `GetWidget` refuses, by id, with the Connect code, the
     /// service code and the further details it refuses them with.
     refused_widgets: Mutex<HashMap<String, Refusal>>,
+    /// The whole seconds the refusal of a widget names in its `retry-after`,
+    /// by id; a refusal with none names no wait.
+    refused_waits: Mutex<HashMap<String, u64>>,
     /// How long the widgets server takes to answer each widget, in
     /// milliseconds.
     widget_delay_ms: AtomicU64,
@@ -399,6 +404,11 @@ impl WidgetsService for Service {
             let mut refusal =
                 with_error_info(ConnectError::new(code, "the widget is refused"), &info);
             refusal.details.extend(details);
+            if let Some(seconds) = lock(&self.0.refused_waits).get(&asked.id) {
+                refusal
+                    .response_headers_mut()
+                    .insert(http::header::RETRY_AFTER, HeaderValue::from(*seconds));
+            }
             return Err(refusal);
         }
         let name = lock(&self.0.widgets)

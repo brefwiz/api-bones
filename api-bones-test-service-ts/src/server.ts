@@ -44,7 +44,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import * as http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { create, type DescMessage, type DescMethodServerStreaming, type DescMethodUnary, type DescService, type MessageShape } from "@bufbuild/protobuf";
+import { create, toBinary, type DescMessage, type DescMethodServerStreaming, type DescMethodUnary, type DescService, type MessageShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { encodeErrorInfo, encodeValidationFailure, VALIDATION_FAILURE_TYPE, type ErrorArg } from "@brefwiz/api-bones-connect";
@@ -77,9 +77,24 @@ function invalidRefusal(refusal: WidgetRefusal): ConnectError {
   return error;
 }
 
+/** The refusal of a request over a limit of the plan: the platform code with no emitter, the requirement beside it, and a `retry-after`. */
+function planRefusal(refusal: WidgetRefusal): ConnectError {
+  if (refusal.limit === undefined) throw new Error("PLAN_LIMIT_REACHED names a limit");
+  // `bones.v1.PLAN_REQUIREMENT_KIND_LIMIT_REACHED` is 2.
+  const { productCode, item, used, allowed, retryAfterSeconds, kind = 2 } = refusal.limit;
+  const desc = contractRegistry().getMessage("bones.v1.PlanRequirement");
+  if (desc === undefined) throw new Error("the contract names no bones.v1.PlanRequirement");
+  const requirement = create(desc, { productCode, item, kind, used: BigInt(used), allowed: BigInt(allowed) } as never);
+  const error = new ConnectError("the widget is refused", Code.ResourceExhausted, { "retry-after": String(retryAfterSeconds) });
+  error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: "" }) });
+  error.details.push({ type: desc.typeName, value: toBinary(desc, requirement) });
+  return error;
+}
+
 /** The refusal a `GetWidget` of a refused widget answers: the Connect code names the platform code, the info names the service code and the one argument its message takes. */
 function widgetRefusal(refusal: WidgetRefusal): ConnectError {
   if (refusal.code === "VALIDATION_FAILED") return invalidRefusal(refusal);
+  if (refusal.code === "PLAN_LIMIT_REACHED") return planRefusal(refusal);
   if (refusal.violations !== undefined) throw new Error(`\`${refusal.code}\` names no violation`);
   const args = new Map<string, ErrorArg>();
   let code: Code;

@@ -62,8 +62,10 @@ describe("static import graph", () => {
       "backoff.ts",
       "delivery-evidence.ts",
       "page-state.ts",
+      "plan-requirement.ts",
       "retry-eligibility.ts",
       "retry.ts",
+      "wire.ts",
     ]);
   });
 
