@@ -498,16 +498,17 @@ Feature: Delegation templates a provider ships
     And the provided capabilities read back exactly "planning"
 
   @state:happy
-  Scenario Outline: A purchasing or membership audience reads back from the compiled contract
+  Scenario Outline: An audience that needs no product enablement reads back from the compiled contract
     Given the provider declares the capability audience <audience>
     When the provider contract is validated
     Then the capability audience reads back <audience> with the number <number>
     And the provided capabilities read back exactly "planning"
 
     Examples:
-      | audience                                | number |
-      | CAPABILITY_AUDIENCE_PURCHASERS          | 6      |
-      | CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE | 7      |
+      | audience                                        | number |
+      | CAPABILITY_AUDIENCE_PURCHASERS                  | 6      |
+      | CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE         | 7      |
+      | CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS | 8      |
 
   @state:happy
   Scenario: The default roles a product asks for read back in order

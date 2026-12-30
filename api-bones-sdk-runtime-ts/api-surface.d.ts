@@ -131,6 +131,7 @@ export interface BonesErrorInit {
 }
 /** A failed call. A generated wrapper extends it once per service. */
 export declare class BonesError extends Error {
+    #private;
     name: string;
     readonly code: string;
     readonly emitter: string;
@@ -154,8 +155,8 @@ export declare class BonesError extends Error {
     /**
      * Whether the same call may be made again: the server was unavailable or
      * throttling. A `resource_exhausted` refusal waits {@link retryAfterMs} first.
-     * A refusal carrying a `PlanRequirement` is never retryable: waiting does not
-     * change the plan.
+     * A refusal carrying a `PlanRequirement`, readable or not, is never
+     * retryable: waiting does not change the plan.
      */
     get retryable(): boolean;
 }
@@ -317,8 +318,10 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
      */
     infos: ErrorInfo[];
     /**
-     * The first well-formed PlanRequirement a refusal carried; absent when it
-     * carried none. Such a refusal is never retryable.
+     * The first well-formed PlanRequirement a refusal carried; empty, its kind
+     * unspecified, when none it carried is readable, and absent when it carried
+     * none. A refusal setting this field is never retryable, and a reader takes
+     * an empty one as no requirement.
      *
      * @generated from field: bones.v1.PlanRequirement plan_requirement = 12;
      */
@@ -2084,7 +2087,7 @@ export declare const ErrorArgKindSchema: GenEnum<ErrorArgKind>;
 /**
  * Who a product's capability is granted to when an organization enables the
  * product. For values 1 to 3 each value includes every role of the values
- * before it. Values 4 to 7 are not ordinal: they sit outside that ordering,
+ * before it. Values 4 to 8 are not ordinal: they sit outside that ordering,
  * and readers never compare audience values numerically.
  *
  * @generated from enum bones.v1.CapabilityAudience
@@ -2146,7 +2149,16 @@ export declare enum CapabilityAudience {
      *
      * @generated from enum value: CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE = 7;
      */
-    ORGANIZATION_PEOPLE = 7
+    ORGANIZATION_PEOPLE = 7,
+    /**
+     * Granted to the `admin` role of every organization, with no product
+     * enablement. Only a platform-organization provider declares it, on the
+     * capability to accept platform agreements alone, and never on an approval,
+     * platform-operator or service-only `svc:` group.
+     *
+     * @generated from enum value: CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS = 8;
+     */
+    ORGANIZATION_ADMINISTRATORS = 8
 }
 /**
  * Describes the enum bones.v1.CapabilityAudience.
