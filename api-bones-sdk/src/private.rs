@@ -38,17 +38,26 @@ pub fn object_peers<T: api_bones_batch::CredentialSource>(source: &T) -> Vec<u8>
 /// What the credential object `source` answers a host that asks it, as the
 /// bytes of a `bones.sdk.v1.CredentialAnswer`.
 ///
+/// A refusal the source marked with `source_refusal` is the answer itself,
+/// so the core that reads it honours it.
+///
 /// # Errors
-/// What the source refuses with, or `failed_precondition` when it answers a
-/// header that is not text.
+/// What the source fails with otherwise, or `failed_precondition` when it
+/// answers a header that is not text.
 pub async fn object_credential<T: api_bones_batch::CredentialSource>(
     source: std::sync::Arc<T>,
     refresh: bool,
 ) -> Result<Vec<u8>, Error> {
-    let credential = source
+    let credential = match source
         .current(api_bones_batch::CredentialAsk { refresh })
         .await
-        .map_err(Error::from)?;
+    {
+        Ok(credential) => credential,
+        Err(error) if api_bones_batch::is_source_refusal(&error) => {
+            return Ok(crate::boundary::credential_refusal(&Error::from(error)));
+        }
+        Err(error) => return Err(Error::from(error)),
+    };
     crate::boundary::credential_answer(&credential).map_err(Error::from)
 }
 

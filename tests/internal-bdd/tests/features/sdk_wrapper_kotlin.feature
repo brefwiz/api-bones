@@ -188,3 +188,12 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     When the Kotlin wrapper is generated
     Then the generation succeeded
     And no written file names "seededPageSize"
+
+  @state:happy
+  Scenario: A host states the refusal its caller is to read
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the errors source declares "fun sourceRefusal(error: ApiBonesError): ByteArray"
+    And the errors source declares ".setRefusal(error.call.toBuilder().clearPage().clearWire())"
+    And the errors source declares "fun sourceRefusal(code: String, emitter: String, platform: String, connectCode: String, message: String): ByteArray"

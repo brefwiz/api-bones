@@ -32,8 +32,8 @@ impl RefreshGuard for CredentialGuard {
         self.verify(credential)
     }
 
-    fn unreadable(&self, _: ConnectError) -> ConnectError {
-        crate::item_error::unanswered()
+    fn unreadable(&self, error: ConnectError) -> ConnectError {
+        crate::item_error::source_failure(error)
     }
 }
 

@@ -741,6 +741,18 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-sdk]
+  # A refusal the credential source marks as meant for its caller. The
+  # generated Kotlin and Swift wrappers carry a `sourceRefusal` helper too;
+  # they are not targets of this surface.
+  connect-source-refusal:
+    contract: tests/sdk-call/features/sdk_source_refusal.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones, api-bones-batch, api-bones-sdk, api-bones-transport, api-bones-test-service-l2]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]
   connect-paged-without-batch:
     contract: tests/features/connect_paged_without_batch.feature
     targets:

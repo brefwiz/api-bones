@@ -325,7 +325,7 @@ jobs:
       flavor: default
       memory: "16384"
     vars: [brefwiz-pr-readonly, brefwiz-vars]
-    # make ci-ts runs the Node exchange's SQL cases against it too.
+    # make ci-ts-suites runs the Node exchange's SQL cases against it too.
     services:
       postgres:
         image: registry.brefwiz.com/brefwiz/ci-postgres:v0.3.85@sha256:b4fece4be264e5709d7d118d2cf6246cda06d0af4feca91c21c7d4dcb02e8ad2
@@ -406,7 +406,28 @@ jobs:
           export RUST_CACHE_TARGET_DIR_TS_LANEWASM
           python3 /opt/ci-workflows/ci-scripts/ts-command.py \
             --kind build --timeout-seconds 1800 --log-file /tmp/ci-ts.log \
-            -- make ci-ts
+            -- make ci-ts-suites sdk-api-surface
+      # Emitted here rather than in the analysing job because the producer asks
+      # the type checker which classes satisfy a port, so it needs the resolved
+      # program this job just built. Run before the install and half the imports
+      # resolve to `any`, which satisfies no port — the artifact stays
+      # structurally valid while describing a program with no seams in it.
+      # Ahead of the lane: it needs only the installs and builds of the step
+      # above, and as a composite it gives the steps after it their own ceiling.
+      - id: typerel-typescript
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/typerel-typescript-emit@main
+        with:
+          artifact-name: typerel-typescript
+      - id: ts-lane
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          source /tmp/rust-cache.env 2>/dev/null || true
+          # The env file assigns an extra class's target dir without exporting it.
+          export RUST_CACHE_TARGET_DIR_TS_LANEWASM
+          python3 /opt/ci-workflows/ci-scripts/ts-command.py \
+            --kind build --timeout-seconds 1800 --log-file /tmp/ci-ts-lane.log \
+            -- make ci-e2e-typescript-lane
       # The Node-exchange suite's whole output, runner exit status included.
       - id: upload-node-exchange-log
         if: ${{ always() }}
@@ -438,7 +459,7 @@ jobs:
           path: "api-bones-sdk-runtime-ts/api-surface.generated.d.ts"
           if-no-files-found: warn
       # The Kotlin host of the generated-list smoke cases. In this job because
-      # it runs against the test service ci-ts has just built; the compiler and
+      # it runs against the test service ci-ts-suites has just built; the compiler and
       # jars are the image's, so nothing resolves from Maven here.
       - id: jvm-sdk-smoke
         run: |
@@ -455,15 +476,6 @@ jobs:
           set -euo pipefail
           source /tmp/rust-cache.env 2>/dev/null || true
           make ci-swift-sdk-smoke
-      # Emitted here rather than in the analysing job because the producer asks
-      # the type checker which classes satisfy a port, so it needs the resolved
-      # program this job just built. Run before the install and half the imports
-      # resolve to `any`, which satisfies no port — the artifact stays
-      # structurally valid while describing a program with no seams in it.
-      - id: typerel-typescript
-        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/typerel-typescript-emit@main
-        with:
-          artifact-name: typerel-typescript
       - id: sccache-stats
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
@@ -472,7 +484,7 @@ jobs:
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
         with:
           job-class: ts
-      # The ts step's log, for the verdict. Only the bounded, redacted excerpt
+      # The ts and ts-lane steps' logs, for the verdict. Only the bounded, redacted excerpt
       # that stage_log.py writes is uploaded.
       - id: verdict-log-stage
         if: ${{ always() }}
@@ -483,9 +495,13 @@ jobs:
             mkdir -p /tmp/ci-step-logs/ts
             cp /tmp/ci-ts.log /tmp/ci-step-logs/ts/ts.log
           fi
+          if [ -f /tmp/ci-ts-lane.log ]; then
+            mkdir -p /tmp/ci-step-logs/ts-lane
+            cp /tmp/ci-ts-lane.log /tmp/ci-step-logs/ts-lane/ts-lane.log
+          fi
           STAGE_LOG=/opt/ci-workflows/ci-scripts/verdict/stage_log.py
           if [ -r "$STAGE_LOG" ]; then
-            python3 "$STAGE_LOG" --job ts --step 'ts=${{ steps.ts.outcome }}'
+            python3 "$STAGE_LOG" --job ts --step 'ts=${{ steps.ts.outcome }}' --step 'ts-lane=${{ steps.ts-lane.outcome }}'
           else
             echo "::warning::verdict: this image predates $STAGE_LOG; this job's failed-step logs are not staged for the verdict manifest" >&2
           fi

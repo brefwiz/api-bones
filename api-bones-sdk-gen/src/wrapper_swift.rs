@@ -1074,6 +1074,30 @@ public func formatError(_ error: @ERROR@, locale: String, timeZone: String? = ni
         throw FormatErrorOptionError(rule: rule)
     }
 }
+
+/// What `FfiHost.credential` answers to have the caller read `error`: the call ends with it, and nothing is sent, retried or renewed. Anything `credential` throws stays masked; an `error` that holds no `CallError` is thrown back.
+public func sourceRefusal(_ error: @ERROR@) throws -> Data {
+    guard case let .call(call, _) = error else {
+        throw error
+    }
+    var refusal = call
+    refusal.clearPage()
+    refusal.clearWire()
+    var answer = Bones_Sdk_V1_CredentialAnswer()
+    answer.refusal = refusal
+    return try answer.serializedData()
+}
+
+/// `sourceRefusal` for a refusal the host states itself; `connectCode` is a Connect code such as `unauthenticated`.
+public func sourceRefusal(code: String, emitter: String, platform: String, connectCode: String, message: String) throws -> Data {
+    var call = Bones_Sdk_V1_CallError()
+    call.code = code
+    call.emitter = emitter
+    call.platform = platform
+    call.connectCode = connectCode
+    call.message = message
+    return try sourceRefusal(.call(call, bytes: Data()))
+}
 "#;
 
 /// `Errors.swift`: the template and one code enum per `#[error]` type.

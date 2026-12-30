@@ -234,7 +234,8 @@ impl Wire {
     }
 
     /// The credential the source holds now. A source that cannot answer ends
-    /// the call as the fixed `unavailable` refusal; only a credential for a
+    /// the call as the fixed `unavailable` refusal unless it marked the
+    /// refusal it means the caller to see; only a credential for a
     /// different caller reads as a changed identity, and a source that
     /// declares peers is refused.
     pub(crate) async fn read(&self) -> Result<Credential, ConnectError> {
@@ -242,7 +243,7 @@ impl Wire {
             .credentials
             .current(CredentialAsk::default())
             .await
-            .map_err(|_| item_error::unanswered())?;
+            .map_err(item_error::source_failure)?;
         self.unpinned()?;
         Ok(credential)
     }

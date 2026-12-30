@@ -748,6 +748,18 @@ export declare type CredentialAnswer = Message<"bones.sdk.v1.CredentialAnswer"> 
      */
     value: Credential;
     case: "credential";
+  } | {
+    /**
+     * The refusal the host's credential source means its caller to see. The
+     * call ends with it: nothing is sent, nothing is retried or renewed.
+     * `page` and `wire` are not read; a `connect_code` that is absent or
+     * unknown is a refusal of the answer itself. A core that does not know
+     * this arm refuses the call.
+     *
+     * @generated from field: bones.sdk.v1.CallError refusal = 3;
+     */
+    value: CallError;
+    case: "refusal";
   } | { case: undefined; value?: undefined };
 };
 

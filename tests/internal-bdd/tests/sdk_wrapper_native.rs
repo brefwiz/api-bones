@@ -421,6 +421,14 @@ fn then_never_names(world: &mut NativeWorld, text: String) {
     assert!(!client.contains(&text), "the client names `{text}`");
 }
 
+#[then(expr = "the errors source declares {string}")]
+fn then_errors_declare(world: &mut NativeWorld, signature: String) {
+    let language = world.language();
+    let file = format!("{}/Errors.{}", language.root, language.extension);
+    let errors = fs::read_to_string(world.out().join(file)).expect("an errors source");
+    assert!(errors.contains(&signature), "{errors}");
+}
+
 #[then("no written source names a root, pin or verifier")]
 fn then_no_custody(world: &mut NativeWorld) {
     let language = world.language();

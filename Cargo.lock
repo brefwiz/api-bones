@@ -496,6 +496,7 @@ dependencies = [
  "api-bones-test-service-opener",
  "api-bones-transport",
  "brefwiz-cucumber-steps",
+ "buffa",
  "connectrpc",
  "cucumber",
  "futures-util",

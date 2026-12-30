@@ -1238,8 +1238,7 @@ impl Call {
                             &key,
                         )
                         .refusals(Arc::new(move |error: &ConnectError| {
-                            run::refused_credential(&*credentials, error)
-                                || refusal::is_identity_changed(error)
+                            run::drops_cached_pages(&*credentials, error)
                         }))
                     }
                     _ => PageCall::new(

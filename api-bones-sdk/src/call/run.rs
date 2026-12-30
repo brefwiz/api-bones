@@ -5,7 +5,7 @@ use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use api_bones::connect::fetch_with_retry;
+use api_bones::connect::{fetch_with_retry, is_honoured_refusal};
 use api_bones_batch::{Credential, CredentialSource, HeaderPair, Refreshed};
 use api_bones_rt as rt;
 use api_bones_transport::Deadline;
@@ -399,6 +399,14 @@ pub(super) fn refused_credential(source: &dyn CredentialSource, error: &ConnectE
     !refusal::is_identity_changed(error) && api_bones_batch::refused_credential(source, error)
 }
 
+/// Whether `error` drops a list's cached pages: a changed identity, a refused
+/// credential or a credential source's own refusal.
+pub(super) fn drops_cached_pages(source: &dyn CredentialSource, error: &ConnectError) -> bool {
+    refused_credential(source, error)
+        || refusal::is_identity_changed(error)
+        || is_honoured_refusal(error)
+}
+
 /// `work` inside the deadline, abandoned when the abort fires. Losing either
 /// race drops `work`, which aborts whatever it has in flight.
 pub(super) async fn guarded<T>(
@@ -442,11 +450,12 @@ impl CallEnv {
     /// drops the revision cache slot of the call's own identity and no other
     /// (nothing when its credential was never read), and a refused credential
     /// tells the host when `notify`. An unauthenticated answer the source does
-    /// not claim touches neither.
+    /// not claim touches neither. A credential source's own refusal drops the
+    /// slot too and tells the host of no ended session.
     pub(super) fn refused(&self, error: &ConnectError, walk: Option<&WalkGuard>, notify: bool) {
         let identity_changed = refusal::is_identity_changed(error);
         let refused = refused_credential(&*self.credentials, error);
-        if identity_changed || refused {
+        if identity_changed || refused || is_honoured_refusal(error) {
             if let Some(walk) = walk {
                 self.clear_slot(walk);
             }

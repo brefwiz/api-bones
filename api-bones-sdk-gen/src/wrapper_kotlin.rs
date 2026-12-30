@@ -1121,6 +1121,34 @@ fn code_of_kt(out: &mut String, error: &ErrorCodes, service: &str) {
     );
 }
 
+/// The answers a host gives to have its own refusal read. `@ERROR@` is replaced.
+const SOURCE_REFUSAL_KT: &str = "
+/**
+ * What `FfiHost.credential` answers to have the caller read `error`: the call
+ * ends with it, and nothing is sent, retried or renewed. Anything `credential`
+ * throws stays masked.
+ */
+fun sourceRefusal(error: @ERROR@): ByteArray =
+    bones.sdk.v1.Boundary.CredentialAnswer.newBuilder()
+        .setRefusal(error.call.toBuilder().clearPage().clearWire())
+        .build()
+        .toByteArray()
+
+/** [sourceRefusal] for a refusal the host states itself; `connectCode` is a Connect code such as `unauthenticated`. */
+fun sourceRefusal(code: String, emitter: String, platform: String, connectCode: String, message: String): ByteArray =
+    sourceRefusal(
+        @ERROR@.Call(
+            bones.sdk.v1.Boundary.CallError.newBuilder()
+                .setCode(code)
+                .setEmitter(emitter)
+                .setPlatform(platform)
+                .setConnectCode(connectCode)
+                .setMessage(message)
+                .build(),
+        ),
+    )
+";
+
 fn errors_kt(
     model: &Model,
     errors: &[ErrorCodes],
@@ -1143,6 +1171,7 @@ fn errors_kt(
         out,
         "\ninternal fun FfiException.toError(): {service}Error {{\n    val call = bones.sdk.v1.Boundary.CallError.parseFrom(callBytes())\n    return if (call.hasPage()) {service}Error.ListFailed(call) else {service}Error.Call(call)\n}}\n\nprivate fun FfiException.callBytes(): ByteArray = when (this) {{\n    is FfiException.Call -> bytes\n}}\n"
     );
+    out.push_str(&SOURCE_REFUSAL_KT.replace("@ERROR@", &format!("{service}Error")));
     if !model.objects.is_empty() {
         let _ = write!(
             out,

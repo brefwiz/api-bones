@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BonesError, JsSpanSink, RUNTIME_BOUNDARY, hostOf, installHostIoDefaults, pageOrigin, type Credential, type CredentialAsk, type KeyValueStore, type SdkSession } from "../src/index.js";
-import { CredentialAnswerSchema } from "../src/generated/bones/sdk/v1/boundary_pb.js";
+import { BonesError, JsSpanSink, RUNTIME_BOUNDARY, hostOf, installHostIoDefaults, mapCallError, pageOrigin, sourceRefusal, type Credential, type CredentialAsk, type KeyValueStore, type SdkSession } from "../src/index.js";
+import { CallErrorSchema, CredentialAnswerSchema, type CallError } from "../src/generated/bones/sdk/v1/boundary_pb.js";
+import { PlanRequirementKind } from "../src/generated/bones/v1/plan_requirement_pb.js";
 
 const alice: Credential = { subject: "alice", org: "acme", headers: { authorization: "Bearer a" } };
 
@@ -224,5 +225,69 @@ describe("hostOf host I/O", () => {
     expect(host.durableStore).toBe(own);
     expect(host.tabStore).toBeNull();
     expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).durableStore).toBe(fallback);
+  });
+});
+
+describe("sourceRefusal", () => {
+  const init = { code: "GRANT_MISSING", emitter: "widgets", platform: "FORBIDDEN", connectCode: "permission_denied", message: "no grant" } as const;
+
+  /** The refusal the host answered for a source that threw `thrown`. */
+  async function refusalOf(thrown: unknown): Promise<CallError> {
+    const answer = answered(await ask({ credential: () => Promise.reject(thrown) }, false));
+    if (answer.case !== "refusal") throw new Error(`answered ${answer.case}`);
+    return answer.value;
+  }
+
+  it("is answered as the refusal arm, with what an error built in TypeScript holds beside its call", async () => {
+    const at = new Date("2026-01-02T03:04:05Z");
+    const error = new BonesError({
+      ...init,
+      args: { scope: "read", limit: 3n, ratio: 0.5, until: at },
+      retryAfterMs: 1500,
+      violations: [{ field: "/name", message: "too short", rule: "min_length", args: { min: 2n } }],
+    });
+    const refusal = await refusalOf(sourceRefusal(error));
+    expect(refusal).toMatchObject(init);
+    expect(refusal.retryAfter).toMatchObject({ seconds: 1n, nanos: 500_000_000 });
+    const revived = mapCallError(toBinary(CallErrorSchema, refusal));
+    expect(revived).toBeInstanceOf(BonesError);
+    expect((revived as BonesError).args).toStrictEqual(error.args);
+    expect((revived as BonesError).violations).toStrictEqual(error.violations);
+  });
+
+  it("leaves the error it was given unchanged and makes a new wrapper each time", async () => {
+    const error = new BonesError({ ...init, args: { scope: "read" } });
+    const first = sourceRefusal(error);
+    expect(first).not.toBe(error);
+    expect(sourceRefusal(error)).not.toBe(first);
+    await refusalOf(first);
+    expect(error.call.args).toStrictEqual({});
+  });
+
+  it("states the call of an error the core built, without its page failure", async () => {
+    const call = create(CallErrorSchema, { ...init, infos: [{ code: "GRANT_MISSING", emitter: "widgets" }], page: { deliveredPages: 2 } });
+    const refusal = await refusalOf(sourceRefusal(new BonesError({ ...init, call })));
+    expect(refusal.infos).toHaveLength(1);
+    expect(refusal.page).toBeUndefined();
+    expect(refusal.wire).toBeUndefined();
+  });
+
+  it("keeps an unreadable plan requirement, so no wait is taken to cure the refusal", async () => {
+    const limited = { ...init, platform: "RATE_LIMITED", connectCode: "resource_exhausted" };
+    const call = create(CallErrorSchema, { ...limited, planRequirement: { kind: PlanRequirementKind.UNSPECIFIED } });
+    const refusal = await refusalOf(sourceRefusal(new BonesError({ ...limited, call })));
+    expect(refusal.planRequirement?.kind).toBe(PlanRequirementKind.UNSPECIFIED);
+  });
+
+  it("is the only throw answered: anything else stays a rejection, a BonesError included", async () => {
+    for (const thrown of [new BonesError(init), new Error("signed out"), null, "signed out"]) {
+      await expect(ask({ credential: () => Promise.reject(thrown) }, false)).rejects.toBe(thrown);
+    }
+  });
+
+  it("passes the bytes of a credential object through unread", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const credential = { [Symbol.for("@brefwiz/api-bones-sdk/credential-answer")]: () => Promise.resolve(bytes) };
+    expect(await ask({ credential: credential as unknown as SdkSession["credential"] }, false)).toBe(bytes);
   });
 });

@@ -711,6 +711,7 @@ async fn exchange(
     if let Some(pin) = pin.as_ref().filter(|_| lane == Lane::Session) {
         pin.write_carried(&mut outgoing.headers);
     }
+    crate::mark_relayed(&mut outgoing.headers);
     // Under Node there is no browser session: a request's own cookie jar is
     // its session. A call that needs an identity or a trust of its own, or one
     // to the fleet, is the host exchange's and never reaches `fetch`.

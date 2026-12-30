@@ -752,11 +752,15 @@ cds-lint: ## Validate .cds/workflows/ YAML via cdsctl — catches schema breakag
 		exit 1; \
 	fi
 
-.PHONY: ci-ts
+.PHONY: ci-ts-suites ci-ts
 # Debuginfo off, as the e2e lanes build: nothing debugs these runs.
+ci-ts-suites: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-ts-suites: export CARGO_PROFILE_TEST_DEBUG := 0
+ci-ts-suites: ci-node-exchange-test ts-lint ts-build ts-test ## CI: the TypeScript suites, ahead of the surface diff and the lane
+
 ci-ts: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-ts: export CARGO_PROFILE_TEST_DEBUG := 0
-ci-ts: ci-node-exchange-test ts-lint ts-build ts-test ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
+ci-ts: ci-ts-suites ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
 
 .PHONY: ci-jvm-sdk-smoke
 # Debuginfo off, as ci-ts builds: the smoke run reuses its test service build.
@@ -783,6 +787,8 @@ ci-sdk-api-surface-generate: ts-build ## CI: emit the sdk-runtime public .d.ts s
 		> ../api-surface.generated.d.ts
 	@echo "sdk-api-surface: wrote api-bones-sdk-runtime-ts/api-surface.generated.d.ts ($$(wc -l < api-bones-sdk-runtime-ts/api-surface.generated.d.ts) lines)"
 
+sdk-api-surface: export CARGO_PROFILE_DEV_DEBUG := 0
+sdk-api-surface: export CARGO_PROFILE_TEST_DEBUG := 0
 sdk-api-surface: ci-sdk-api-surface-generate ## Diff the regenerated sdk-runtime public surface against the committed baseline
 	@date -u '+ts-stage %FT%TZ sdk-api-surface'
 	@if [ -f .ci-workflows/ci-scripts/sdk-api-surface-diff.py ]; then SDK_DIFF=.ci-workflows/ci-scripts/sdk-api-surface-diff.py; \
