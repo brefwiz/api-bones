@@ -6,8 +6,9 @@ Feature: Connect waits out a rate-limit refusal
   runs and names when to come back. A call waits that long and is served, and
   so is a write, because the refusal came before anything ran. A refusal that
   names no deadline is not repeated. A wait never outlasts the call's deadline
-  or its abort. A call that is not served rejects as a rate limit carrying how
-  long to wait, which is never mistaken for a signed-out session. A rate limit
+  or its abort: one that would reach the deadline is not started. A call that is
+  not served rejects as a rate limit carrying how long to wait, which is never
+  mistaken for a signed-out session. A rate limit
   is a refusal with the resource-exhausted code that carries a retry-after.
   A generated client built straight over the transport, with no call type
   above it, waits the same way.
@@ -88,12 +89,26 @@ Feature: Connect waits out a rate-limit refusal
     When the throttled call is sent
     Then the throttled call is rejected as a rate limit after 6000 ms on attempt 1
 
-  Scenario: A pushback longer than the remaining deadline ends the call without waiting it out
+  Scenario: A pushback longer than the remaining deadline is rejected as a rate limit without waiting it out
     Given a throttled method declared "NO_SIDE_EFFECTS"
     And the throttled call has a deadline of 500 ms
     And the server refuses it 1 times with Retry-After "3"
     When the throttled call is sent
-    Then the throttled call ends as deadline exceeded before its Retry-After on attempt 1
+    Then the throttled call is rejected as a rate limit after 3000 ms on attempt 1
+    And the throttled call did not wait its Retry-After out
+
+  Scenario: A call whose next repeat would reach its deadline is rejected with the last refusal
+    Given a throttled method declared "NO_SIDE_EFFECTS"
+    And the throttled call has a deadline of 1500 ms
+    And the server refuses it 9 times with Retry-After "1"
+    When the throttled call is sent
+    Then the throttled call is rejected as a rate limit after 1000 ms on attempt 2
+
+  Scenario: A call sent while another waits out a refusal is not held past its own deadline
+    Given a throttled method declared "NO_SIDE_EFFECTS"
+    And the server refuses it 2 times with Retry-After "3"
+    When a call with a deadline of 500 ms is sent while another call waits the refusal out
+    Then the call with the deadline is rejected as a rate limit naming a wait between 2000 and 3000 ms without waiting it out
 
   Scenario: An abort during the wait ends the call as canceled
     Given a throttled method declared "NO_SIDE_EFFECTS"

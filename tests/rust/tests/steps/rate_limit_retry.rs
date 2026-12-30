@@ -470,33 +470,36 @@ async fn list_outcome(
     }
 }
 
-#[when("the throttled call is sent")]
-async fn when_sent(world: &mut RateLimitWorld) {
+/// Sends the declared method once, bounded by the scenario's deadline if it
+/// names one, and returns how the SDK ended the call.
+async fn send_declared(world: &mut RateLimitWorld) -> Result<(), ConnectError> {
     if THROUGH_TRANSPORT.load(Ordering::SeqCst) {
         let transport = ThrottleRetryTransport::new(HttpTransport::h2c());
         let client = numbers_over_transport(world, transport).await;
-        let started = Instant::now();
-        world.outcome =
-            Some(call_over_transport(&client, &world.idempotency, world.deadline_ms).await);
-        world.elapsed = started.elapsed();
-    } else {
-        let started = Instant::now();
-        world.outcome = Some(match world.deadline_ms {
-            Some(millis) => {
-                let client = widgets(world).await;
-                let headers = CallHeaders::new().timeout(Duration::from_millis(millis));
-                client
-                    .get_widget_with_options(widget_request(), headers)
-                    .await
-                    .map(drop)
-            }
-            None => {
-                let client = numbers(world).await;
-                list_outcome(&client, &world.idempotency).await
-            }
-        });
-        world.elapsed = started.elapsed();
+        return call_over_transport(&client, &world.idempotency, world.deadline_ms).await;
     }
+    match world.deadline_ms {
+        Some(millis) => {
+            let client = widgets(world).await;
+            let headers = CallHeaders::new().timeout(Duration::from_millis(millis));
+            client
+                .get_widget_with_options(widget_request(), headers)
+                .await
+                .map(drop)
+        }
+        None => {
+            let client = numbers(world).await;
+            list_outcome(&client, &world.idempotency).await
+        }
+    }
+}
+
+#[when("the throttled call is sent")]
+async fn when_sent(world: &mut RateLimitWorld) {
+    let started = Instant::now();
+    let outcome = send_declared(world).await;
+    world.elapsed = started.elapsed();
+    world.outcome = Some(outcome);
 }
 
 #[when("the throttled list call is sent")]
@@ -569,6 +572,83 @@ async fn when_abandoned(world: &mut RateLimitWorld) {
     }
 }
 
+/// The first of two calls, aborted once the second has its answer.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Sends one call and, while it waits its refusal out, a second one bounded by
+/// `millis`. Returns how the SDK ended the second.
+async fn send_behind(world: &mut RateLimitWorld, millis: u64) -> Result<(), ConnectError> {
+    let arrivals = world.arrivals.clone();
+    if THROUGH_TRANSPORT.load(Ordering::SeqCst) {
+        let transport = ThrottleRetryTransport::new(HttpTransport::h2c());
+        let client = Arc::new(numbers_over_transport(world, transport).await);
+        let idempotency = world.idempotency.clone();
+        let _first = AbortOnDrop(tokio::spawn({
+            let client = Arc::clone(&client);
+            async move { call_over_transport(&client, &idempotency, None).await }
+        }));
+        into_the_wait(arrivals).await;
+        return call_over_transport(&client, &world.idempotency, Some(millis)).await;
+    }
+    let client = Arc::new(widgets(world).await);
+    let _first = AbortOnDrop(tokio::spawn({
+        let client = Arc::clone(&client);
+        async move { client.get_widget(widget_request()).await.map(drop) }
+    }));
+    into_the_wait(arrivals).await;
+    // Another widget, so the call never shares the first one's flight.
+    let request = GetWidgetRequest {
+        id: "behind".into(),
+        ..widget_request()
+    };
+    let headers = CallHeaders::new().timeout(Duration::from_millis(millis));
+    client
+        .get_widget_with_options(request, headers)
+        .await
+        .map(drop)
+}
+
+#[when(
+    expr = "a call with a deadline of {int} ms is sent while another call waits the refusal out"
+)]
+async fn when_sent_behind_a_refusal(world: &mut RateLimitWorld, millis: u64) {
+    // Timed from before the first call, so the bound covers the wait into it.
+    let started = Instant::now();
+    let outcome = send_behind(world, millis).await;
+    world.elapsed = started.elapsed();
+    world.outcome = Some(outcome);
+}
+
+#[then(
+    expr = "the call with the deadline is rejected as a rate limit naming a wait between {int} and {int} ms without waiting it out"
+)]
+fn then_rejected_without_waiting(world: &mut RateLimitWorld, least_ms: u64, most_ms: u64) {
+    // Read and asserted here: the feature-closure proof credits this canary
+    // only for an assertion in the step on what the SDK call returned.
+    let refusal = world
+        .outcome
+        .as_ref()
+        .expect("the call was never sent")
+        .as_ref()
+        .expect_err("the call was served");
+    let wait_ms = whole_seconds_ms(refusal);
+    assert!(
+        (least_ms..=most_ms).contains(&wait_ms),
+        "the retry-after of {wait_ms} ms is outside {least_ms}..{most_ms} ms"
+    );
+    assert!(
+        world.elapsed < Duration::from_millis(least_ms),
+        "the call ran {:?}, which waited the refusal out",
+        world.elapsed
+    );
+}
+
 #[then(expr = "the throttled call succeeds on attempt {int}")]
 fn then_succeeds(world: &mut RateLimitWorld, attempt: usize) {
     assert_eq!(
@@ -591,29 +671,44 @@ fn then_replay_gap(world: &mut RateLimitWorld, minimum_ms: u64) {
     );
 }
 
-/// The `retry-after` a rate-limited refusal states, as the wire carried it.
-fn stated_retry_after(world: &RateLimitWorld) -> &str {
+/// The wait [`whole_seconds_ms`] reads from the refusal the sent call ended with.
+fn stated_wait_ms(world: &RateLimitWorld) -> u64 {
     let refusal = world
         .outcome
         .as_ref()
         .expect("the call was never sent")
         .as_ref()
         .expect_err("the call was served");
+    whole_seconds_ms(refusal)
+}
+
+/// The wait a rate-limited refusal states in the whole seconds of its
+/// `retry-after`, as the wire carried it, in milliseconds.
+fn whole_seconds_ms(refusal: &ConnectError) -> u64 {
     assert_eq!(refusal.code, ErrorCode::ResourceExhausted);
-    refusal
+    let stated = refusal
         .response_headers()
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
-        .expect("a rate limit carries its retry-after")
+        .expect("a rate limit carries its retry-after");
+    stated
+        .parse::<u64>()
+        .unwrap_or_else(|_| panic!("the retry-after {stated:?} is not whole seconds"))
+        * 1000
+}
+
+/// Asserts the call was refused as a rate limit naming a wait between the bounds.
+fn assert_wait_between(world: &RateLimitWorld, least_ms: u64, most_ms: u64) {
+    let wait_ms = stated_wait_ms(world);
+    assert!(
+        (least_ms..=most_ms).contains(&wait_ms),
+        "the retry-after of {wait_ms} ms is outside {least_ms}..{most_ms} ms"
+    );
 }
 
 #[then(expr = "the throttled call is rejected as a rate limit after {int} ms on attempt {int}")]
 fn then_rate_limited(world: &mut RateLimitWorld, wait_ms: u64, attempt: usize) {
-    let stated = stated_retry_after(world);
-    let stated = stated
-        .parse::<u64>()
-        .unwrap_or_else(|_| panic!("the retry-after {stated:?} is not whole seconds"));
-    assert_eq!(stated * 1000, wait_ms);
+    assert_eq!(stated_wait_ms(world), wait_ms);
     assert_eq!(lock(&world.arrivals).len(), attempt);
 }
 
@@ -661,14 +756,7 @@ fn then_rate_limited_in_whole_seconds(
     most_ms: u64,
     attempt: usize,
 ) {
-    let stated = stated_retry_after(world);
-    let seconds = stated
-        .parse::<u64>()
-        .unwrap_or_else(|_| panic!("the retry-after {stated:?} is not whole seconds"));
-    assert!(
-        (least_ms..=most_ms).contains(&(seconds * 1000)),
-        "the retry-after of {seconds} s is outside {least_ms}..{most_ms} ms"
-    );
+    assert_wait_between(world, least_ms, most_ms);
     assert_eq!(lock(&world.arrivals).len(), attempt);
 }
 
@@ -688,18 +776,8 @@ fn then_plain_refusal(world: &mut RateLimitWorld, attempt: usize) {
     assert_eq!(lock(&world.arrivals).len(), attempt);
 }
 
-#[then(
-    expr = "the throttled call ends as deadline exceeded before its Retry-After on attempt {int}"
-)]
-fn then_deadline_exceeded(world: &mut RateLimitWorld, attempt: usize) {
-    let refusal = world
-        .outcome
-        .as_ref()
-        .expect("the call was never sent")
-        .as_ref()
-        .expect_err("the call was served");
-    assert_eq!(refusal.code, ErrorCode::DeadlineExceeded);
-    assert_eq!(lock(&world.arrivals).len(), attempt);
+#[then("the throttled call did not wait its Retry-After out")]
+fn then_did_not_wait(world: &mut RateLimitWorld) {
     assert!(
         world.elapsed < Duration::from_millis(world.retry_after_ms()),
         "the call ran {:?}, which waited the Retry-After out",

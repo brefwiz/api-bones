@@ -96,10 +96,11 @@ Each wait is the server's retry-after (none for `Unavailable`) plus
 never shorter than the backoff and at most twice it, slept with
 `api_bones_rt::sleep`. Before sleeping:
 
-1. A wait that reaches the time left until `deadline` ends the call as
-   `DeadlineExceeded` without sleeping. This holds for every wait.
+1. A wait that reaches the time left until `deadline` is not slept. A throttle
+   returns its `ResourceExhausted` with the `retry-after`; an `Unavailable`
+   ends the call as `DeadlineExceeded`.
 2. A retry-after longer than five seconds returns the `ResourceExhausted`
-   unchanged, so the caller decides whether to wait that long.
+   the same way, so the caller decides whether to wait that long.
 
 `deadline` is an `api_bones_rt::Instant`. The batch crate derives it from the
 call's timeout; the page crate passes none until the transport's per-call

@@ -128,8 +128,8 @@ function throttledService(): Parameters<typeof createClient>[0] {
   return described as unknown as Parameters<typeof createClient>[0];
 }
 
-/** Sends the one throttled call and records how it ended and how long it took. */
-async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal, bareClient = false): Promise<void> {
+/** A transport over this scenario's throttling server, which records every arrival. */
+function throttledTransport(world: RateLimitWorld) {
   world.arrivals = [];
   const fetchImpl: typeof fetch = async () => {
     world.arrivals.push(Date.now());
@@ -152,25 +152,43 @@ async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal, ba
       headers: { "content-type": "application/proto" },
     });
   };
-  const transport = configureConnectTransport({
+  return configureConnectTransport({
     baseUrl: world.baseUrl ?? "https://svc",
     profile: "service",
     policy: unaryPolicyDoc(`/${RPC_TYPE_NAME}/${RPC_METHOD}`, world.idempotency),
     fetch: fetchImpl,
   });
+}
+
+/** One unary call of the throttled method. */
+function callThrottled(
+  transport: ReturnType<typeof throttledTransport>,
+  signal?: AbortSignal,
+  deadlineMs?: number,
+): Promise<unknown> {
+  return transport.unary(
+    unaryMethodFixture(RPC_TYPE_NAME, RPC_METHOD),
+    signal,
+    deadlineMs,
+    undefined,
+    { value: "x" },
+  );
+}
+
+/** Sends the one throttled call and records how it ended and how long it took. */
+async function sendThrottledCall(
+  world: RateLimitWorld,
+  signal?: AbortSignal,
+  bareClient = false,
+  transport = throttledTransport(world),
+): Promise<void> {
   const started = Date.now();
   try {
     if (bareClient) {
       const client = createClient(throttledService(), transport) as unknown as ThrottledClient;
       await client.method({ value: "x" }, { signal, timeoutMs: world.deadlineMs });
     } else {
-      await transport.unary(
-        unaryMethodFixture(RPC_TYPE_NAME, RPC_METHOD),
-        signal,
-        world.deadlineMs,
-        undefined,
-        { value: "x" },
-      );
+      await callThrottled(transport, signal, world.deadlineMs);
     }
     world.served = true;
   } catch (err) {
@@ -189,15 +207,48 @@ When("the throttled call is sent through a generated client straight over the th
   await sendThrottledCall(this, undefined, true);
 });
 
-When("the throttled call is sent and abandoned during the wait", async function (this: RateLimitWorld) {
-  const controller = new AbortController();
-  const settled = sendThrottledCall(this, controller.signal);
+/** Resolves once the first refusal is in and its wait is running. */
+async function intoTheWait(world: RateLimitWorld): Promise<void> {
   const giveUpAt = Date.now() + FIRST_ATTEMPT_TIMEOUT_MS;
-  while ((this.arrivals?.length ?? 0) < 1) {
+  while ((world.arrivals?.length ?? 0) < 1) {
     assert.ok(Date.now() < giveUpAt, "the server never saw the first attempt");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   await new Promise((resolve) => setTimeout(resolve, INTO_THE_WAIT_MS));
+}
+
+When(
+  "a call with a deadline of {int} ms is sent while another call waits the refusal out",
+  async function (this: RateLimitWorld, deadlineMs: number) {
+    const transport = throttledTransport(this);
+    const controller = new AbortController();
+    const first = callThrottled(transport, controller.signal).catch(() => undefined);
+    await intoTheWait(this);
+    this.deadlineMs = deadlineMs;
+    await sendThrottledCall(this, undefined, false, transport);
+    controller.abort();
+    await first;
+  },
+);
+
+Then(
+  "the call with the deadline is rejected as a rate limit naming a wait between {int} and {int} ms without waiting it out",
+  function (this: RateLimitWorld, leastMs: number, mostMs: number) {
+    assert.equal(this.served, false);
+    assert.ok(this.error instanceof RateLimitedError, String(this.error));
+    assert.ok(
+      this.error.retryAfterMs >= leastMs && this.error.retryAfterMs <= mostMs,
+      `the wait of ${this.error.retryAfterMs} ms is outside ${leastMs}..${mostMs} ms`,
+    );
+    assert.equal(ConnectError.from(this.error).code, Code.ResourceExhausted);
+    assert.ok(this.elapsedMs < leastMs, `the call ran ${this.elapsedMs} ms, which waited the refusal out`);
+  },
+);
+
+When("the throttled call is sent and abandoned during the wait", async function (this: RateLimitWorld) {
+  const controller = new AbortController();
+  const settled = sendThrottledCall(this, controller.signal);
+  await intoTheWait(this);
   controller.abort();
   await settled;
 });
@@ -272,18 +323,12 @@ Then(
   },
 );
 
-Then(
-  "the throttled call ends as deadline exceeded before its Retry-After on attempt {int}",
-  function (this: RateLimitWorld, attempt: number) {
-    assert.equal(this.served, false);
-    assert.equal(ConnectError.from(this.error).code, Code.DeadlineExceeded);
-    assert.equal(this.arrivals.length, attempt);
-    assert.ok(
-      this.elapsedMs < retryAfterMs(this),
-      `the call ran ${this.elapsedMs} ms, which waited the Retry-After out`,
-    );
-  },
-);
+Then("the throttled call did not wait its Retry-After out", function (this: RateLimitWorld) {
+  assert.ok(
+    this.elapsedMs < retryAfterMs(this),
+    `the call ran ${this.elapsedMs} ms, which waited the Retry-After out`,
+  );
+});
 
 Then(
   "the throttled call ends as canceled before its Retry-After on attempt {int}",

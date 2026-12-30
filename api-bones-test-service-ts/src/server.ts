@@ -451,10 +451,17 @@ class SdkCallServer {
           const call = { method: "WidgetsService/GetWidget" };
           const abandoned = (): void => narrate("call-aborted", call);
           context.signal.addEventListener("abort", abandoned, { once: true });
-          await this.#admit(getWidget, context.requestHeader);
-          await this.#switchIfScripted();
+          // A scripted refusal is answered after the delay, like any other answer.
+          let refused: { reason: unknown } | undefined;
+          try {
+            await this.#admit(getWidget, context.requestHeader);
+            await this.#switchIfScripted();
+          } catch (reason) {
+            refused = { reason };
+          }
           if (this.widgetDelayMs > 0) await delay(this.widgetDelayMs, undefined, { signal: context.signal });
           context.signal.removeEventListener("abort", abandoned);
+          if (refused !== undefined) throw refused.reason;
           narrate("call", call);
           const refusal = this.refusedWidgets.get(asked.id);
           if (refusal !== undefined) throw widgetRefusal(refusal);

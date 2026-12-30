@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- *(connect)* a throttle wait past the deadline returns the last 429
+
 ## [57.5.0] - 2026-12-30
 
 ### Added

@@ -136,27 +136,27 @@ export interface RetryThrottleOptions {
  * defence against a retry storm turning a partial outage into a total one.
  */
 export class RetryThrottle {
-  readonly #maxTokens: number;
-  readonly #tokenRatio: number;
-  #tokens: number;
+  private readonly maxTokens: number;
+  private readonly tokenRatio: number;
+  private tokens: number;
 
   constructor(opts: RetryThrottleOptions = {}) {
-    this.#maxTokens = opts.maxTokens ?? 10;
-    this.#tokenRatio = opts.tokenRatio ?? 0.1;
-    this.#tokens = this.#maxTokens;
+    this.maxTokens = opts.maxTokens ?? 10;
+    this.tokenRatio = opts.tokenRatio ?? 0.1;
+    this.tokens = this.maxTokens;
   }
 
   /** Retries are permitted while the bucket is above half full. */
   get canRetry(): boolean {
-    return this.#tokens > this.#maxTokens / 2;
+    return this.tokens > this.maxTokens / 2;
   }
 
   recordFailure(): void {
-    this.#tokens = Math.max(0, this.#tokens - 1);
+    this.tokens = Math.max(0, this.tokens - 1);
   }
 
   recordSuccess(): void {
-    this.#tokens = Math.min(this.#maxTokens, this.#tokens + this.#tokenRatio);
+    this.tokens = Math.min(this.maxTokens, this.tokens + this.tokenRatio);
   }
 }
 
@@ -267,39 +267,62 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
  * spending a refusal. Holds a deadline only; no timer outlives a wait.
  */
 class OriginGate {
-  #until = 0;
-  #pushbackMs = 0;
+  private until = 0;
+  private pushbackMs = 0;
 
   refuse(pushbackMs: number, now: number): void {
     const until = now + pushbackMs;
-    if (until > this.#until) {
-      this.#until = until;
-      this.#pushbackMs = pushbackMs;
+    if (until > this.until) {
+      this.until = until;
+      this.pushbackMs = pushbackMs;
     }
   }
 
+  /** Whether waiting out the pause and then `jitterMs` would reach `deadline`. */
+  reaches(deadline: number | undefined, jitterMs: number): boolean {
+    return deadline !== undefined && Math.max(this.until, Date.now()) + jitterMs >= deadline;
+  }
+
   /**
-   * Resolves once the deadline has passed, then waits `jitterMs` (default: a
+   * Resolves once the pause has passed, then waits `jitterMs` (default: a
    * random share of the last pushback) so woken calls do not land together.
-   * The deadline never exceeds {@link MAX_THROTTLE_WAIT_MS}, because a longer
-   * pushback is never recorded.
+   * The pause never exceeds {@link MAX_THROTTLE_WAIT_MS}, because a longer
+   * pushback is never recorded. A wait that would reach the call's `deadline`
+   * is not started: the call rejects as a rate limit naming the pause left,
+   * with nothing of the refusal that set it, which answered another call.
    */
   async admit(
     sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
     random: () => number,
     signal: AbortSignal | undefined,
+    deadline: number | undefined,
     jitterMs?: number,
   ): Promise<void> {
-    let waited = false;
-    for (let remaining = this.#until - Date.now(); remaining > 0; remaining = this.#until - Date.now()) {
-      waited = true;
+    let jitter = jitterMs;
+    for (;;) {
+      const remaining = this.until - Date.now();
+      if (remaining <= 0) break;
+      jitter ??= Math.floor(random() * THROTTLE_JITTER_FRACTION * this.pushbackMs);
+      if (this.reaches(deadline, jitter)) {
+        // A refusal of this client's own, stating only the wait left in whole seconds.
+        const paused = new ConnectError("rate limited", Code.ResourceExhausted, {
+          "retry-after": String(Math.ceil(remaining / 1000)),
+        });
+        throw new RateLimitedError(remaining, paused);
+      }
       await sleep(remaining, signal);
     }
-    if (waited || jitterMs !== undefined) {
-      const jitter = jitterMs ?? Math.floor(random() * THROTTLE_JITTER_FRACTION * this.#pushbackMs);
-      if (jitter > 0) await sleep(jitter, signal);
-    }
+    if (jitter !== undefined && jitter > 0) await sleep(jitter, signal);
   }
+}
+
+/**
+ * The time the caller gave the call, as its protocol states it: Connect's
+ * `connect-timeout-ms`, or gRPC-Web's `grpc-timeout` in milliseconds.
+ */
+function statedTimeoutMs(header: Headers): number | undefined {
+  const stated = header.get("connect-timeout-ms") ?? header.get("grpc-timeout")?.replace(/m$/, "");
+  return stated !== undefined && /^\d{1,10}$/.test(stated) ? Number(stated) : undefined;
 }
 
 function logStaleConnectionReplay(method: string, procedure: string, cause: string): void {
@@ -364,12 +387,14 @@ export function makeRetryInterceptor(opts: RetryInterceptorOptions): Interceptor
     // anything, and only once: a second reset is not a stale pooled socket.
     const replaysStaleReset = policy?.procedure === "unary" && policy.idempotency === "NO_SIDE_EFFECTS";
     let staleResetReplayed = false;
+    const timeoutMs = statedTimeoutMs(req.header);
+    const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
 
     const gate = gateFor(req.url);
     let attempt = 0;
     let jitterMs: number | undefined;
     for (;;) {
-      await gate.admit(sleep, random, req.signal, jitterMs);
+      await gate.admit(sleep, random, req.signal, deadline, jitterMs);
       jitterMs = undefined;
       try {
         const response = await next(req);
@@ -393,6 +418,11 @@ export function makeRetryInterceptor(opts: RetryInterceptorOptions): Interceptor
           }
           gate.refuse(pushbackMs, Date.now());
           jitterMs = Math.floor(random() * THROTTLE_JITTER_FRACTION * pushbackMs);
+          // A wait that would reach the deadline is not slept: the caller gets
+          // the refusal while there is still time to act on it.
+          if (gate.reaches(deadline, jitterMs)) {
+            throw new RateLimitedError(pushbackMs, err);
+          }
           reportRetry(opts.onRetry, req, attempt, err, pushbackMs + jitterMs);
           attempt++;
           continue;

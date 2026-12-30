@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "7480261d7596b77df24cecd5f73ca2ac25b8ae62e555d98721967848f5333420",
-  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
+  "fixture_sha256": "5bbd4b1db56782258c411a78f61c43077caa59b7df9ee89a21da2ee7a9e1842a",
   "feature": "sdk_host_capability",
   "line": 15,
   "title": "An export that needs storage on a host that provides none is refused before anything is sent",

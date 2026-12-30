@@ -481,8 +481,8 @@ another caller. No wrapper reads a clock, a trace or an identity.
 
 Rust only: a transient failure is retried inside the one deadline; a throttle
 naming its wait is waited out and asked again within the budget; a named wait
-over 5 s is not sat out and the call is refused `RATE_LIMITED`; a non-transient
-failure is not retried. The credential is read again just before each send.
+over 5 s, or one that would pass the budget, is not sat out and the call is
+refused `RATE_LIMITED`; a non-transient failure is not retried. The credential is read again just before each send.
 Wrappers expose no retry or timeout knob.
 
 ### C4. Auth flow

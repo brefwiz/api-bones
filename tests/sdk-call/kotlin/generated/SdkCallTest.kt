@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("8ba217e2ab789f67f98767b64a58d32d0f492d22efbf072dd74948b3d831aa75", "b577d7ce9f96b60ac68185ed6c607e343a3b3732d7447b5647325385542f4393")
+        fun pin() = SdkCallKit.pin("e829824357485ec9d14378d6cc5df2d506b92935a05cb0a4b67b0403f0b3e6f2", "bc71dbda05e455184243e70e49ff380e7b959a21c897fae2b596f8db34123a86")
     }
 
     @Test
@@ -5851,5 +5851,35 @@ class SdkCallTest {
         op(OpRef(step = 8, stepText = "the caller received the pages \"1,2|3\"", index = 18, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o9", "[[1,2],[3]]") }
         op(OpRef(step = 9, stepText = "every page the caller received came from the revision cache", index = 19, op = "expect.from_cache", kind = "expect")) { Judge.fromCache(out, "o9", true) }
         fixture(OpRef(step = 10, stepText = "the server saw 1 request(s)", index = 20, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_wait_that_would_pass_the_call_budget_is_not_sat_out() = SdkCallKit.scenario(
+        title = "A wait that would pass the call budget is not sat out",
+        slug = "a_wait_that_would_pass_the_call_budget_is_not_sat_out",
+        opsExpected = 9,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widgets server takes 27000 ms to answer each widget", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":27000,\"op\":\"widget_delay\"}")
+        fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 5 seconds", index = 2, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":5,\"service\":\"widgets\"}")
+        op(OpRef(step = 3, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 3, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":5000}}")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the call is refused with the platform code \"RATE_LIMITED\"", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}") }
+        op(OpRef(step = 6, stepText = "the refusal names a wait of 5000 ms", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"wait_ms\":5000}") }
+        fixture(OpRef(step = 7, stepText = "the server saw 1 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
     }
 }
