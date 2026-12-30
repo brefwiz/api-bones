@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [27.2.0] - 2026-12-30
+
+### Added
+
+- *(protos)* add purchaser and organization-people audiences and PlanRequirement
+
 ## [27.1.26] - 2026-12-30
 
 ### Other
