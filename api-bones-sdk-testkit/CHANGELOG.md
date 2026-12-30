@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.6] - 2026-12-30
+
+### Fixed
+
+- *(sdk-testkit)* census owes idioms by export shape
+
 ## [0.33.5] - 2026-12-29
 
 ### Other

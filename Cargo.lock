@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-call-gen"
-version = "0.34.5"
+version = "0.34.6"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-testkit"
-version = "0.33.5"
+version = "0.33.6"
 dependencies = [
  "api-bones-batch",
  "api-bones-protos",
