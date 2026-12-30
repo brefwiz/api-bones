@@ -94,7 +94,7 @@
 // bytes. The release signs after the image is built, so a running workload
 // holds no signature: the release pushes `SignedAutomationManifest`, carrying
 // those exact bytes and never a re-serialization, to the platform registry at
-// `automation-manifests/<product>:sha256-<hex>`, where `<hex>` is the
+// `automation-manifests/<product>:decl-sha256-<hex>`, where `<hex>` is the
 // lowercase hex of the manifest's `declaration_digest`. The product serves
 // only `AutomationSurfaceRef`. The layer takes the product from the serving
 // workload's SVID, pulls the manifest at that location, verifies the
@@ -109,6 +109,7 @@ syntax = "proto3";
 package bones.v1;
 
 import "bones/v1/annotations.proto";
+import "bones/v1/subject_check.proto";
 import "google/protobuf/descriptor.proto";
 
 extend google.protobuf.ServiceOptions {
@@ -330,10 +331,11 @@ message Argument {
 // Every repeated field is ordered as stated, so one set of declarations
 // compiles to one sequence of bytes.
 message AutomationManifest {
-  // The revision of this contract the manifest needs: 2 when any template's
-  // document has `handles`, else 1. A reader refuses 0, any revision it does
-  // not know and a revision 1 manifest carrying `handles`, so a rule added
-  // later is never silently skipped.
+  // The revision of this contract the manifest needs: 3 when it carries a
+  // subject check, else 2 when any template's document has `handles`, else 1.
+  // A reader refuses 0, any revision it does not know, a revision 1 manifest
+  // carrying `handles` and a manifest below revision 3 carrying a subject
+  // check, so a rule added later is never silently skipped.
   uint32 format = 1;
 
   // The product: the service segment of the SVID its workloads present,
@@ -365,11 +367,27 @@ message AutomationManifest {
   // `product` is never empty.
   repeated AutomationTemplate templates = 8;
 
-  // Every file declaring a trigger, action or template and every file they
-  // import, dependencies before dependents and otherwise by name, with
+  // Every file declaring a trigger, action, template or subject check and
+  // every file they import, dependencies before dependents and otherwise by name, with
   // source info removed. Payload, request and response types, and their
   // classifications, are read from here.
   google.protobuf.FileDescriptorSet schema = 9;
+
+  // The reads marked `bones.v1.subject_check`, ordered by `method`.
+  repeated ManifestSubjectCheck subject_checks = 10;
+}
+
+// A marked read as the manifest carries it.
+message ManifestSubjectCheck {
+  // The full name of the method.
+  string method = 1;
+
+  // The method's `bones.v1.subject_check`, verbatim.
+  SubjectCheck declaration = 2;
+
+  // The method's `authz.requires`, verbatim and in order: the scopes the
+  // person must hold.
+  repeated string grants = 3;
 }
 
 // A trigger as the manifest carries it.
@@ -395,8 +413,8 @@ message ManifestAction {
 }
 
 // What the release pushes to the platform registry at
-// `automation-manifests/<product>:sha256-<hex>`; the product does not serve
-// it. The layer pulls it, verifies `signature` and checks the manifest's
+// `automation-manifests/<product>:decl-sha256-<hex>`; the product does not
+// serve it. The layer pulls it, verifies `signature` and checks the manifest's
 // product and digest.
 message SignedAutomationManifest {
   // The exact bytes the release signed: a serialized `AutomationManifest`.

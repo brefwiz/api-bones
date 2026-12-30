@@ -8,10 +8,14 @@ use prost_reflect::{DynamicMessage, Value};
 use crate::pool::shipped;
 
 /// The newest revision of the manifest contract this crate compiles and reads;
-/// a manifest carries it when a template declares `handles`.
-pub const MANIFEST_FORMAT: u32 = 2;
+/// a manifest carries it when it has a subject check.
+pub const MANIFEST_FORMAT: u32 = 3;
 
-/// The oldest revision read, and the one a manifest without `handles` carries.
+/// The revision a manifest carries when a template declares `handles` and it
+/// has no subject check.
+pub(crate) const HANDLES_FORMAT: u32 = 2;
+
+/// The oldest revision read, and the one a manifest with neither carries.
 pub(crate) const BASE_FORMAT: u32 = 1;
 
 /// The fields of a manifest an admitting reader compares before trusting it.
@@ -49,12 +53,13 @@ impl fmt::Display for ManifestError {
 impl std::error::Error for ManifestError {}
 
 /// Read the header of a serialized `AutomationManifest`, refusing any format
-/// outside 1 to [`MANIFEST_FORMAT`] and a format 1 manifest carrying `handles`.
+/// outside 1 to [`MANIFEST_FORMAT`], a format 1 manifest carrying `handles`
+/// and a manifest below format 3 carrying a subject check.
 ///
 /// # Errors
 ///
 /// [`ManifestError`] when the bytes do not decode, name another format or carry
-/// `handles` under format 1.
+/// what their format does not have.
 pub fn read_header(manifest: &[u8]) -> Result<ManifestHeader, ManifestError> {
     let message = DynamicMessage::decode(shipped("bones.v1.AutomationManifest"), manifest)
         .map_err(|e| ManifestError::Undecodable(e.to_string()))?;
@@ -83,7 +88,15 @@ pub fn read_header(manifest: &[u8]) -> Result<ManifestHeader, ManifestError> {
         .unwrap_or_default();
     if format == BASE_FORMAT && handles {
         return Err(ManifestError::Undecodable(format!(
-            "format {BASE_FORMAT} carries handles, which needs format {MANIFEST_FORMAT}"
+            "format {BASE_FORMAT} carries handles, which needs format {HANDLES_FORMAT}"
+        )));
+    }
+    let subject_checks = message
+        .get_field_by_name("subject_checks")
+        .is_some_and(|v| v.as_list().is_some_and(|list| !list.is_empty()));
+    if format < MANIFEST_FORMAT && subject_checks {
+        return Err(ManifestError::Undecodable(format!(
+            "format {format} carries a subject check, which needs format {MANIFEST_FORMAT}"
         )));
     }
     Ok(ManifestHeader {
