@@ -99,7 +99,7 @@ pedantic = { level = "deny", priority = -1 }
 
 [package]
 name = "api-bones"
-version = "57.5.1"
+version = "57.5.2"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
