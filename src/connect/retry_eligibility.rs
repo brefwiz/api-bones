@@ -113,8 +113,9 @@ const BACKOFF_BASE: Duration = Duration::from_millis(50);
 /// Why a due retry is not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stop {
-    /// The wait would reach the call's deadline: the call ends as
-    /// `DeadlineExceeded` without sleeping.
+    /// The wait would reach the call's deadline and is not slept: a throttle
+    /// goes back to the caller, any other retry ends the call as
+    /// `DeadlineExceeded`.
     PastDeadline,
     /// The server named a wait longer than [`MAX_THROTTLE_WAIT`]: the refusal
     /// goes back to the caller.
@@ -147,7 +148,7 @@ pub(super) fn next_wait(
     Ok(wait)
 }
 
-/// The failure of a call whose next wait would pass its deadline.
+/// The failure of a call whose next blind-retry wait would pass its deadline.
 pub(super) fn past_deadline() -> ConnectError {
     ConnectError::new(
         ErrorCode::DeadlineExceeded,
@@ -209,10 +210,11 @@ pub(super) fn note_throttle_retry(
 /// Each wait is the server's retry-after (none for `Unavailable`) plus a
 /// jittered exponential backoff from [`RetryPolicy::next_delay_jittered`],
 /// slept with [`api_bones_rt::sleep`]. A wait that reaches the remaining
-/// `deadline` ends the call as `DeadlineExceeded` without sleeping, and a
-/// retry-after longer than five seconds returns the refusal. A throttle handed
-/// back, for that or because its attempts are spent, carries the wait it named
-/// in its `retry-after` header as whole seconds, rounded up.
+/// `deadline` is not slept: a throttle is returned at once, and an
+/// `Unavailable` ends the call as `DeadlineExceeded`. A retry-after longer than
+/// five seconds returns the refusal too. A throttle handed back, for either of
+/// those or because its attempts are spent, carries the wait it named in its
+/// `retry-after` header as whole seconds, rounded up.
 ///
 /// Every throttle repeat is announced by the same `warn` event as
 /// [`ThrottleRetryTransport`](super::ThrottleRetryTransport) emits, in the
@@ -222,7 +224,8 @@ pub(super) fn note_throttle_retry(
 ///
 /// # Errors
 /// Returns the final fetch failure, any non-retryable failure immediately,
-/// `DeadlineExceeded` when the next wait would pass `deadline`, or
+/// `DeadlineExceeded` when the wait before an `Unavailable` retry would pass
+/// `deadline`, or
 /// `FailedPrecondition` when a retry is due and the host has no secure random
 /// source to jitter its wait: the retry is refused, never run without jitter.
 pub async fn fetch_with_retry<Resp, F, Fut>(
@@ -272,8 +275,10 @@ where
         let jitter = draw().map_err(no_jitter)?;
         let wait = match next_wait(&policy, attempt, server_wait, deadline, jitter) {
             Ok(wait) => wait,
-            Err(Stop::PastDeadline) => return Err(past_deadline()),
-            Err(Stop::TooLong) => return Err(handed_back(error, Some(server_wait))),
+            Err(Stop::PastDeadline) if !throttled => return Err(past_deadline()),
+            Err(Stop::PastDeadline | Stop::TooLong) => {
+                return Err(handed_back(error, Some(server_wait)));
+            }
         };
         if throttled {
             note_throttle_retry(None, attempt, server_wait, wait, error.response_headers());
@@ -628,16 +633,33 @@ mod tests {
         within(elapsed, 5050, 5100);
     }
 
+    /// Asserts `result` is a throttle handed back naming `seconds` to wait.
+    fn assert_throttle_handed_back(result: Result<u32, ConnectError>, seconds: &'static str) {
+        let error = result.expect_err("handed back");
+        assert_eq!(error.code, ErrorCode::ResourceExhausted);
+        assert_eq!(
+            error.response_headers().get(http::header::RETRY_AFTER),
+            Some(&HeaderValue::from_static(seconds))
+        );
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn a_retry_after_past_the_deadline_ends_the_call_without_waiting() {
+    async fn a_retry_after_past_the_deadline_returns_the_refusal_without_waiting() {
         let deadline = Some(Instant::now() + Duration::from_secs(2));
         let (result, calls, elapsed) = run(vec![Err(throttled("3")), Ok(1)], 2, deadline).await;
-        assert_eq!(
-            result.expect_err("deadline").code,
-            ErrorCode::DeadlineExceeded
-        );
+        assert_throttle_handed_back(result, "3");
         assert_eq!(calls, 1);
         assert_eq!(elapsed, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_budget_returns_the_last_refusal_within_the_deadline() {
+        let deadline = Some(Instant::now() + Duration::from_secs(2));
+        let script = vec![Err(throttled("1")), Err(throttled("3")), Ok(1)];
+        let (result, calls, elapsed) = run(script, 2, deadline).await;
+        assert_throttle_handed_back(result, "3");
+        assert_eq!(calls, 2);
+        within(elapsed, 1050, 1100);
     }
 
     #[tokio::test(start_paused = true)]
@@ -654,29 +676,18 @@ mod tests {
         // A deadline already reached admits no wait, however short.
         let deadline = Some(Instant::now());
         let (result, calls, _) = run(vec![Err(throttled("0")), Ok(1)], 2, deadline).await;
-        assert_eq!(
-            result.expect_err("deadline").code,
-            ErrorCode::DeadlineExceeded
-        );
+        assert_throttle_handed_back(result, "0");
         assert_eq!(calls, 1);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_deadline_is_checked_before_the_longest_wait_is_refused() {
-        let deadline = Some(Instant::now() + Duration::from_secs(3));
-        let (result, _, _) = run(vec![Err(throttled("10"))], 2, deadline).await;
-        assert_eq!(
-            result.expect_err("deadline first").code,
-            ErrorCode::DeadlineExceeded
-        );
-
-        let deadline = Some(Instant::now() + Duration::from_secs(60));
-        let (result, calls, _) = run(vec![Err(throttled("10")), Ok(1)], 2, deadline).await;
-        assert_eq!(
-            result.expect_err("too long a wait").code,
-            ErrorCode::ResourceExhausted
-        );
-        assert_eq!(calls, 1);
+    async fn a_throttle_past_either_bound_is_returned() {
+        for seconds in [3, 60] {
+            let deadline = Some(Instant::now() + Duration::from_secs(seconds));
+            let (result, calls, _) = run(vec![Err(throttled("10")), Ok(1)], 2, deadline).await;
+            assert_throttle_handed_back(result, "10");
+            assert_eq!(calls, 1);
+        }
     }
 
     #[tokio::test(start_paused = true)]

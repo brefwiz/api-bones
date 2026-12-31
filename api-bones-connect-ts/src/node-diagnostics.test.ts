@@ -267,7 +267,7 @@ describe("createDiagnosticAgent pool key", () => {
 });
 
 describe("makeConnectionDiagnosticsInterceptor", () => {
-  const unary = { stream: false } as never;
+  const unary = { stream: false, header: new Headers() } as never;
 
   it("appends the facts to a connection-write failure", async () => {
     const recorder = new ConnectionFactsRecorder();
@@ -376,7 +376,7 @@ describe("TLS state on a failed connection", () => {
 });
 
 describe("delivery evidence", () => {
-  const unary = { stream: false } as never;
+  const unary = { stream: false, header: new Headers() } as never;
   const failWith = async (over: Partial<ConnectionFacts>): Promise<ConnectError> => {
     const recorder = new ConnectionFactsRecorder();
     const next = async (): Promise<never> => {
@@ -420,7 +420,7 @@ describe("delivery evidence", () => {
 });
 
 describe("a destroyed TLS socket", () => {
-  const unary = { stream: false } as never;
+  const unary = { stream: false, header: new Headers() } as never;
 
   it("is not read as never handshaken after EPIPE on an established session", async () => {
     const dir = mkdtempSync(join(tmpdir(), "destroyed-tls-"));

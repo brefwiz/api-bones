@@ -588,7 +588,7 @@ async function getWidget(world: SdkCallWorld, id: string): Promise<void> {
   }
 }
 
-When("the caller gets the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
+When("the caller gets the widget {string} through the SDK", { timeout: 60_000 }, async function (this: SdkCallWorld, id: string) {
   await getWidget(this, id);
 });
 

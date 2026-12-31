@@ -30,7 +30,7 @@ use http_body_util::{BodyExt as _, Either, Full, Limited};
 use serde::Deserialize as _;
 
 use super::retry_eligibility::{
-    Stop, THROTTLE_RETRIES, backoff_policy, next_wait, no_jitter, past_deadline, random_sample,
+    Stop, THROTTLE_RETRIES, backoff_policy, next_wait, no_jitter, random_sample,
     state_whole_seconds,
 };
 use super::retry_eligibility::{note_throttle_retry, throttle_wait};
@@ -58,8 +58,8 @@ const MAX_TIMEOUT_DIGITS: usize = 10;
 ///   caller, its `retry-after` rewritten as whole seconds, rounded up;
 /// - a refusal still standing after the last repeat goes back the same way;
 /// - a wait that would reach the deadline the call stated in
-///   `connect-timeout-ms` ends the call as `deadline_exceeded` without
-///   sleeping, and every repeat states only the time the call has left;
+///   `connect-timeout-ms` is not slept: the last refusal goes back the same
+///   way at once, and every repeat states only the time the call has left;
 /// - a due repeat on a host with no secure random source to jitter its wait
 ///   ends the call as `failed_precondition`, never sent unjittered.
 ///
@@ -262,8 +262,9 @@ where
         let jitter = draw().map_err(|refusal| T::Error::from(no_jitter(refusal)))?;
         let wait = match next_wait(&policy, attempt, server_wait, deadline, jitter) {
             Ok(wait) => wait,
-            Err(Stop::PastDeadline) => return Err(T::Error::from(past_deadline())),
-            Err(Stop::TooLong) => return Ok(handed_back(response, server_wait)),
+            Err(Stop::PastDeadline | Stop::TooLong) => {
+                return Ok(handed_back(response, server_wait));
+            }
         };
         note_throttle_retry(
             Some(&procedure),
@@ -605,11 +606,9 @@ mod tests {
         // A throttle handed back for its long wait is never waited for.
         let script = Script::new(vec![throttled("6")]);
         send(&script, unary(None)).await.expect("answered");
-        // A throttle that would pass the deadline ends the call without a wait.
+        // A throttle that would pass the deadline is handed back unwaited.
         let script = Script::new(vec![throttled("3")]);
-        send(&script, unary(Some("500")))
-            .await
-            .expect_err("past the deadline");
+        send(&script, unary(Some("500"))).await.expect("answered");
         // A streaming call is never repeated.
         let script = Script::new(vec![throttled("0")]);
         let stream = Request::post("http://svc.test/pkg.v1.Svc/Watch")
@@ -658,15 +657,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_wait_that_reaches_the_deadline_ends_the_call_without_sleeping() {
+    async fn a_wait_that_reaches_the_deadline_hands_back_the_refusal_without_sleeping() {
         let script = Script::new(vec![throttled("3")]);
         let started = api_bones_rt::Instant::now();
-        let refused = send(&script, unary(Some("500")))
-            .await
-            .expect_err("past the deadline");
-        assert_eq!(refused.code, ErrorCode::DeadlineExceeded);
+        let response = send(&script, unary(Some("500"))).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(retry_after(&response), "3");
         assert_eq!(script.sent().len(), 1);
         assert_eq!(started.elapsed(), Duration::ZERO);
+        let body = response.into_body().collect().await.expect("body");
+        assert_eq!(body.to_bytes(), REFUSAL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_budget_hands_back_the_last_refusal_within_the_deadline() {
+        let script = Script::new(vec![throttled("1"), throttled("3")]);
+        let started = api_bones_rt::Instant::now();
+        let response = send(&script, unary(Some("2000"))).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(retry_after(&response), "3");
+        assert_eq!(script.sent().len(), 2);
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
     }
 
     #[tokio::test(start_paused = true)]

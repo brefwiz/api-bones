@@ -879,10 +879,9 @@ mod tests {
         let started = Instant::now();
         let headers = CallHeaders::new().timeout(Duration::from_secs(2));
         let answer = coalescer.get("w1".into(), headers).await;
-        assert_eq!(
-            answer.expect_err("deadline").code,
-            ErrorCode::DeadlineExceeded
-        );
+        let refused = answer.expect_err("deadline");
+        assert_eq!(refused.code, ErrorCode::ResourceExhausted);
+        assert_eq!(refused.response_headers()["retry-after"], "3");
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(started.elapsed(), Duration::ZERO);
     }

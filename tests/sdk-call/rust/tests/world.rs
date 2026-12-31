@@ -387,8 +387,10 @@ impl WidgetsService for Service {
         request: ServiceRequest<'_, GetWidgetRequest>,
     ) -> ServiceResult<impl connectrpc::Encodable<GetWidgetResponse> + Send + use<'a>> {
         let asked = request.to_owned_message();
-        self.0.admit(&ctx)?;
-        self.0.switch_if_scripted();
+        let admitted = self.0.admit(&ctx);
+        if admitted.is_ok() {
+            self.0.switch_if_scripted();
+        }
         let delay = self.0.widget_delay_ms.load(Ordering::SeqCst);
         let mut watch = AbortWatch {
             aborted: &self.0.calls_aborted,
@@ -400,6 +402,7 @@ impl WidgetsService for Service {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
         watch.answered = true;
+        admitted?;
         if let Some((code, info, details)) = lock(&self.0.refused_widgets).get(&asked.id).cloned() {
             let mut refusal =
                 with_error_info(ConnectError::new(code, "the widget is refused"), &info);
@@ -959,6 +962,11 @@ fn given_parts(world: &mut SdkCallWorld, id: String, pages: String) {
 async fn given_pages(world: &mut SdkCallWorld, pages: String) {
     *lock(&world.shared.pages) = pages.split('|').map(numbers).collect();
     serve(world).await;
+}
+
+#[given(expr = "the widgets server takes {int} ms to answer each widget")]
+fn given_widget_delay(world: &mut SdkCallWorld, millis: u64) {
+    world.shared.widget_delay_ms.store(millis, Ordering::SeqCst);
 }
 
 #[given(expr = "the numbers server takes {int} ms to answer each page")]

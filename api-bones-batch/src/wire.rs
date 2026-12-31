@@ -281,8 +281,9 @@ impl Wire {
             finished: false,
         };
         let (template, retry_ids) = (template, ids.clone());
-        // The call's own timeout bounds every retry wait: the batch ends as
-        // `deadline_exceeded` rather than sleeping past it.
+        // The call's own timeout bounds every retry wait: the batch ends rather
+        // than sleeping past it, with the refusal when it was throttled and as
+        // `deadline_exceeded` otherwise.
         let deadline = headers
             .timeout_budget()
             .and_then(|timeout| Instant::now().checked_add(timeout));
@@ -641,11 +642,18 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_call_timeout_ends_a_batch_whose_retry_wait_would_pass_it() {
-        for (failure, timeout) in [
-            (throttled("3"), Duration::from_secs(2)),
+        for (failure, timeout, ends_as, names) in [
+            (
+                throttled("3"),
+                Duration::from_secs(2),
+                ErrorCode::ResourceExhausted,
+                Some("3"),
+            ),
             (
                 ConnectError::unavailable("draining"),
                 Duration::from_millis(10),
+                ErrorCode::DeadlineExceeded,
+                None,
             ),
         ] {
             let attempts = Arc::new(AtomicUsize::new(0));
@@ -656,10 +664,10 @@ mod tests {
                 Box::pin(async move { Err(failure) })
             });
             let (outcome, elapsed) = send_one(&batch, &CallHeaders::new().timeout(timeout)).await;
-            assert_eq!(
-                outcome.expect_err("deadline").code,
-                ErrorCode::DeadlineExceeded
-            );
+            let refused = outcome.expect_err("deadline");
+            assert_eq!(refused.code, ends_as);
+            let named = refused.response_headers().get("retry-after");
+            assert_eq!(named.map(|value| value.to_str().expect("ascii")), names);
             assert_eq!(attempts.load(Ordering::SeqCst), 1);
             assert_eq!(elapsed, Duration::ZERO);
         }

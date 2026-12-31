@@ -82,6 +82,12 @@ async fn enter(
     if let Some(gate) = &admitted.hold {
         scenario.park(gate, request.method, request.cursor).await;
     }
+    if request.method == "WidgetsService/GetWidget" {
+        let delay = scenario.with(|s| s.widget_delay_ms);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+    }
     if let Some((kind, retry_after_s)) = admitted.refusal {
         return Err(refusal(kind, retry_after_s));
     }
@@ -151,10 +157,6 @@ impl WidgetsService for Widgets {
             },
         )
         .await?;
-        let delay = entered.scenario.with(|s| s.widget_delay_ms);
-        if delay > 0 {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-        }
         if let Some(refusal) = entered
             .scenario
             .with(|s| s.refused_widgets.get(&asked.id).cloned())

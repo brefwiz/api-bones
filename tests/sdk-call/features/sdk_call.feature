@@ -1278,3 +1278,14 @@ Feature: Every Layer 2 call runs through one helper
     Then the caller received the pages "1,2|3"
     And every page the caller received came from the revision cache
     And the server saw 1 request(s)
+
+  @state:error
+  Scenario: A wait that would pass the call budget is not sat out
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widgets server takes 27000 ms to answer each widget
+    And the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 5 seconds
+    And the SDK caller is "ada" of organization "acme"
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the platform code "RATE_LIMITED"
+    And the refusal names a wait of 5000 ms
+    And the server saw 1 request(s)

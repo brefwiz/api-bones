@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("a92a3ca26bc96c7ecd6d57593f6dc310ae2707411ce824cb7370d68daeba4e7b", "f45ff116b88d8a42628f0d1f2ea878df45a6c2efdf280bfb28d666e2d1cb5c7f");
+SdkCallKit.pin("4f584267c019f275f3414eec3489ff2c667d0401d4247127b1b6d3a76ab386fe", "881e11264e084d4f42e3a802000e8e854f24dbb67ec65c321fc826d5c0cf29c6");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -5371,5 +5371,31 @@ test("A caller switch seen by one opened SDK leaves the pages another opened SDK
     await sc.op({ step: 8, stepText: "the caller received the pages \"1,2|3\"", index: 18, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o9", "[[1,2],[3]]"));
     await sc.op({ step: 9, stepText: "every page the caller received came from the revision cache", index: 19, op: "expect.from_cache", kind: "expect" }, () => Judge.fromCache(out, "o9", true));
     await sc.fixture({ step: 10, stepText: "the server saw 1 request(s)", index: 20, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
+  });
+});
+
+test("A wait that would pass the call budget is not sat out", async () => {
+  await SdkCallKit.scenario("A wait that would pass the call budget is not sat out", "a_wait_that_would_pass_the_call_budget_is_not_sat_out", 9, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 1, stepText: "the widgets server takes 27000 ms to answer each widget", index: 1, op: "fixture", kind: "fixture" }, "{\"ms\":27000,\"op\":\"widget_delay\"}");
+    await sc.fixture({ step: 2, stepText: "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 5 seconds", index: 2, op: "fixture", kind: "fixture" }, "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":5,\"service\":\"widgets\"}");
+    await sc.op({ step: 3, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 3, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK", index: 4, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK", index: 5, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":5000}}");
+      return t;
+    });
+    await sc.op({ step: 5, stepText: "the call is refused with the platform code \"RATE_LIMITED\"", index: 6, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}"));
+    await sc.op({ step: 6, stepText: "the refusal names a wait of 5000 ms", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"wait_ms\":5000}"));
+    await sc.fixture({ step: 7, stepText: "the server saw 1 request(s)", index: 8, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
   });
 });

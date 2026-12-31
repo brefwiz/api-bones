@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "a48f9c1e46949184178c0b64ac7577c5a4b8c836beafeb11685b1e5466b2b429",
-  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
+  "fixture_sha256": "5bbd4b1db56782258c411a78f61c43077caa59b7df9ee89a21da2ee7a9e1842a",
   "feature": "sdk_client_module",
   "line": 10,
   "title": "A function of a client module answers through the SDK",

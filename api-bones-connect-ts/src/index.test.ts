@@ -488,6 +488,7 @@ describe("retry interceptor observability", () => {
 
   const req = {
     stream: false,
+    header: new Headers(),
     method: { name: "Method", parent: { typeName: "pkg.v1.Svc" } },
   };
 
@@ -612,6 +613,7 @@ describe("throttle-aware retry", () => {
       stream: false,
       url: "https://svc.internal/pkg.v1.Svc/Method",
       signal,
+      header: new Headers(),
       method: { name: "Method", parent: { typeName: "pkg.v1.Svc" } },
     }) as never;
   const refusal = (retryAfter: string): ConnectError => {
@@ -650,6 +652,28 @@ describe("throttle-aware retry", () => {
     }
   });
 
+  it("does not sleep a wait that would reach the gRPC-Web grpc-timeout deadline", async () => {
+    let calls = 0;
+    const next = async () => {
+      calls++;
+      throw refusal("2");
+    };
+    const sleep = vi.fn(async () => {});
+    const interceptor = makeRetryInterceptor({
+      policyByRpc: policyFor("NO_SIDE_EFFECTS"),
+      random: () => 0,
+      sleep,
+    });
+    const timed = { ...(request() as object), header: new Headers({ "grpc-timeout": "1000m" }) };
+
+    const err = await interceptor(next as never)(timed as never).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(RateLimitedError);
+    expect((err as RateLimitedError).retryAfterMs).toBe(2000);
+    expect(calls).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it("tells a RateLimitedError apart from a plain ConnectError", () => {
     expect(new ConnectError("quota", Code.ResourceExhausted)).not.toBeInstanceOf(RateLimitedError);
     const limited = new RateLimitedError(1000, refusal("1"));
@@ -681,6 +705,7 @@ describe("throttle-aware retry", () => {
     ({
       stream: false,
       ...(url === undefined ? {} : { url }),
+      header: new Headers(),
       method: { name: "Method", parent: { typeName: "pkg.v1.Svc" } },
     }) as never;
 
@@ -1005,6 +1030,50 @@ describe("throttle-aware retry", () => {
     }
   });
 
+  it("hands a queued call past its deadline nothing of the refusal another credential got", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const sent: (string | null)[] = [];
+      const next = async (req: { header: Headers }) => {
+        sent.push(req.header.get("authorization"));
+        const err = new ConnectError("tenant-a quota spent", Code.ResourceExhausted, {
+          "retry-after": "3",
+          "x-tenant": "tenant-a",
+        });
+        err.details.push({ type: StringValueSchema.typeName, value: new Uint8Array([10, 1, 97]) });
+        throw err;
+      };
+      const send = makeRetryInterceptor({
+        policyByRpc: policyFor("NO_SIDE_EFFECTS"),
+        random: () => 0,
+      })(next as never);
+      const withCredential = (credential: string, extra: Record<string, string> = {}, signal?: AbortSignal) => {
+        const header = new Headers(scopedCallOptions(credential, { headers: extra }).headers);
+        return { ...(request(signal) as object), header } as never;
+      };
+
+      const controller = new AbortController();
+      const first = send(withCredential("a", {}, controller.signal)).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      const err = (await send(withCredential("b", { "connect-timeout-ms": "500" })).catch(
+        (e: unknown) => e,
+      )) as RateLimitedError;
+      controller.abort();
+      await first;
+
+      expect(sent).toEqual(["Bearer a"]);
+      expect(err).toBeInstanceOf(RateLimitedError);
+      expect(err.retryAfterMs).toBe(2500);
+      expect(err.rawMessage).toBe("rate limited");
+      expect([...err.metadata]).toEqual([["retry-after", "3"]]);
+      expect(err.details).toEqual([]);
+      expect((err.cause as ConnectError).rawMessage).toBe("rate limited");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects promptly when the caller aborts during the wait and leaves no timer behind", async () => {
     vi.useFakeTimers();
     try {
@@ -1102,7 +1171,7 @@ describe("connection-failure normalisation", () => {
       throw thrown;
     };
     try {
-      await interceptor(next as never)({} as never);
+      await interceptor(next as never)({ header: new Headers() } as never);
       return null;
     } catch (err) {
       return ConnectError.from(err);
@@ -1133,7 +1202,7 @@ describe("connection-failure normalisation", () => {
   it("passes a successful call through untouched", async () => {
     const interceptor = makeConnectionFailureNormalizer();
     const next = async () => "ok" as never;
-    await expect(interceptor(next as never)({} as never)).resolves.toBe("ok");
+    await expect(interceptor(next as never)({ header: new Headers() } as never)).resolves.toBe("ok");
   });
 });
 
@@ -1217,6 +1286,7 @@ describe("replay of requests that never left the client", () => {
   const rpc = "/pkg.v1.Svc/Method";
   const req = {
     stream: false,
+    header: new Headers(),
     method: { name: "Method", parent: { typeName: "pkg.v1.Svc" } },
   };
   const policyFor = (idempotency: string) =>

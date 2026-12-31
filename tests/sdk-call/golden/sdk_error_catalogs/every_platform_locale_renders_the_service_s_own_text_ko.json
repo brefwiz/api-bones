@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "7029e035966fd3bcf3b69b53f6166a1067dcbba47fc2313963fde9c21a5be69f",
-  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
+  "fixture_sha256": "5bbd4b1db56782258c411a78f61c43077caa59b7df9ee89a21da2ee7a9e1842a",
   "feature": "sdk_error_catalogs",
   "line": 44,
   "title": "Every platform locale renders the service's own text [ko]",
