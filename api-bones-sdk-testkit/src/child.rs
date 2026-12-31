@@ -405,13 +405,18 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
 
 /// The answer to `ask` of a host that was forgotten: what a call abandoned by
 /// its caller may still ask after the last id keeping its host is gone.
+///
+/// The peers of such a host are undecodable bytes, the set a throwing
+/// credential source yields, which a pinned call refuses. Empty bytes would
+/// say the source declares no set.
 fn serve_forgotten(ask: &pb::host_call::Ask) -> pb::host_answer::Answer {
     use pb::host_answer::Answer;
     use pb::host_call::Ask;
     match ask {
         Ask::SpanStart(_) => Answer::SpanStarted(Vec::new()),
         Ask::Anonymous(_) => Answer::Anonymous(true),
-        Ask::Credential(_) | Ask::CredentialPeers(_) => failed(FfiError::from(lane::host_ended())),
+        Ask::Credential(_) => failed(FfiError::from(lane::host_ended())),
+        Ask::CredentialPeers(_) => Answer::CredentialPeers(vec![0xff]),
         _ => Answer::Done(Box::default()),
     }
 }
@@ -718,6 +723,7 @@ mod tests {
     use std::path::Path;
 
     use api_bones_sdk::lane::HostSlot;
+    use buffa::Message as _;
     use tokio::net::UnixStream;
 
     use super::*;
@@ -1243,7 +1249,11 @@ mod tests {
         assert!(matches!(&answers[&3], Some(Answer::SpanStarted(span)) if span.is_empty()));
         assert!(matches!(answers[&4], Some(Answer::Anonymous(true))));
         assert!(matches!(answers[&5], Some(Answer::Error(_))));
-        assert!(matches!(answers[&6], Some(Answer::Error(_))));
+        assert!(matches!(
+            &answers[&6],
+            Some(Answer::CredentialPeers(peers))
+                if crate::wire::boundary::CredentialPeers::decode_from_slice(peers).is_err()
+        ));
         assert!(matches!(answers[&7], Some(Answer::Done(_))));
         assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
     }
