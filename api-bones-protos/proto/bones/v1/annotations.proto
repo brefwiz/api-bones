@@ -428,6 +428,12 @@
 // an explicit role-capability grant of it is refused. It is not ordinal;
 // readers never compare audience values numerically.
 //
+// A contract that declares `bones.v1.default_roles` may not use this audience:
+// its capabilities leave the audience unset, and an unset audience grants the
+// capability to nobody beside those roles, so `admin` and `member` hold it
+// only through a default role that names it in `groups`. Such a group is
+// marked relay-only by `bones.v1.relay_only_capabilities`.
+//
 // PLATFORM_OPERATORS marks an operator capability group, the only source of the
 // service's operator vocabulary. No default grant holds it. It is granted only
 // to a role in the platform organization, bound only to a person, and never
@@ -469,9 +475,9 @@
 // `admin` is otherwise granted explicitly. Unset, or
 // CAPABILITY_AUDIENCE_UNSPECIFIED, means the capability is never part of a
 // default grant: it is reachable only through an explicit role-capability
-// grant. Declaring an audience is the provider's statement of who the
-// capability is for, never a grant by itself; the authority applies it
-// through the ordinary guarded grant path.
+// grant or a default role that names it. Declaring an audience is the
+// provider's statement of who the capability is for, never a grant by itself;
+// the authority applies it through the ordinary guarded grant path.
 //
 // Usage:
 //
@@ -486,6 +492,36 @@
 // of platform agreements come before the product is enabled. A financial
 // capability never declares one.
 
+// `bones.v1.relay_only_capabilities` marks a capability this contract provides
+// as relay-only: it confers its scopes only over the relay of a product that
+// consumes it, never in a person's own session. Relay-only is a property of the
+// group, apart from who holds it. The option grants the capability to nobody:
+// it is how a default role holds a group that is usable only through a
+// product, which an audience cannot say in a contract that declares default
+// roles. The authority reads relay-only from this option as it does from
+// MEMBERS_RELAYED, under the same refusals: an explicit role-capability grant
+// is refused, and the capability's scopes overlap no other binding in the
+// partition.
+//
+// This option carries no validation of its own. Across one contract's
+// descriptor set, the contract compilers refuse an entry when any item holds,
+// and the authority refuses it again at registration:
+//   - it is not a capability the contract provides, exactly as `capability` or
+//     `provided_capabilities` names it;
+//   - it is listed twice.
+//
+// Usage:
+//
+//   service PeopleService {
+//     option (bones.v1.provided_capabilities) = "profile.people";
+//     option (bones.v1.relay_only_capabilities) = "profile.people";
+//     option (bones.v1.default_roles) = {
+//       name: "profile:people-reader",
+//       label: { text: "People reader" },
+//       groups: ["profile.people"]
+//     };
+//   }
+
 // `bones.v1.default_roles` declares the roles a product asks the authority to
 // create, locked, in every organization that enables it, and to include in
 // that organization's `admin`. Each entry names the role, the label a person
@@ -493,6 +529,17 @@
 // (`groups`), other roles (`includes`) and groups of consumed capabilities
 // (`consumed_groups`). A group is a capability, named in full
 // ("billing.orders", never "orders").
+//
+// A role's `audience` names the platform roles that include it:
+//
+//   unset, or CAPABILITY_AUDIENCE_UNSPECIFIED -> admin
+//   CAPABILITY_AUDIENCE_MEMBERS               -> admin, member
+//   CAPABILITY_AUDIENCE_EVERYONE              -> admin, member, viewer
+//
+// Each is a visible include an administrator can remove, and no later
+// application of the contract puts it back. A financial capability is never
+// declared on a role with an audience: an administrator holds it through the
+// included roles, and anyone else only through a role given to them by name.
 //
 // An included role is a role of the same contract, a default role of a provider
 // the contract consumes, or the platform's `member` or `viewer`. A consumed
@@ -531,12 +578,21 @@
 //       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included;
 //   D8: an included role is unknown, or the contract does not consume every
 //       group of its provider that the role holds;
-//   D9: includes form a cycle or run more than 4 levels deep;
+//   D9: includes form a cycle, counting the include an audience adds to
+//       `member` or `viewer`, or run more than 4 levels deep, counting the
+//       includes roles declare and not the one an audience adds;
 //   D10: an include or a consumed group reaches an approval group, a
 //       platform-operator group or a group conferring a service-only `svc:`
 //       scope;
 //   D11: a consumed group is one the contract does not consume, or its provider
-//       declares default roles.
+//       declares default roles;
+//   D12: a role's `audience` is other than CAPABILITY_AUDIENCE_UNSPECIFIED,
+//       CAPABILITY_AUDIENCE_MEMBERS or CAPABILITY_AUDIENCE_EVERYONE;
+//   D13: a role whose `audience` is CAPABILITY_AUDIENCE_MEMBERS or
+//       CAPABILITY_AUDIENCE_EVERYONE holds, through `groups`, an include or a
+//       consumed group, a CAPABILITY_AUDIENCE_PURCHASERS group, a
+//       CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS group or a group
+//       conferring a service-only `svc:` scope.
 //
 // Usage:
 //
@@ -547,7 +603,8 @@
 //       label: { text: "Front desk" },
 //       groups: ["billing.orders"],
 //       includes: ["viewer"],
-//       consumed_groups: ["notify.templates"]
+//       consumed_groups: ["notify.templates"],
+//       audience: CAPABILITY_AUDIENCE_MEMBERS
 //     };
 //   }
 
@@ -1130,6 +1187,10 @@ extend google.protobuf.ServiceOptions {
   // Roles every organization that enables this product receives. See file
   // header.
   repeated DefaultRole default_roles = 5102386;
+
+  // Provided capabilities that confer their scopes only over a consuming
+  // product's relay. See file header.
+  repeated string relay_only_capabilities = 5102392;
 }
 
 // A role a product asks the authority to create, locked, in every organization
@@ -1152,6 +1213,11 @@ message DefaultRole {
   // Capabilities this contract consumes that the role holds, from providers
   // that declare no default role.
   repeated string consumed_groups = 5;
+
+  // The platform roles that include this role beside `admin`: MEMBERS adds
+  // `member`, EVERYONE adds `member` and `viewer`. Unset or UNSPECIFIED means
+  // `admin` alone. No other value is admitted. See file header.
+  CapabilityAudience audience = 6;
 }
 
 // One permission of the declaring workload that a consumed capability's

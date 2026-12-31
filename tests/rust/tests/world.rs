@@ -459,6 +459,10 @@ pub struct DelegationTemplatesWorld {
     pub default_role_includes: Vec<(String, String)>,
     /// Default role name and the comma-separated consumed groups it holds.
     pub default_role_consumed_groups: Vec<(String, String)>,
+    /// Default role name and the audience value it declares.
+    pub default_role_audiences: Vec<(String, String)>,
+    /// Each capability the provider marks relay-only.
+    pub relay_only: Vec<String>,
     pub second_rpc_scopes: Vec<String>,
     pub second_templates: Vec<String>,
     /// The contract leaves out the import that declares the templates option.

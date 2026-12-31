@@ -428,6 +428,12 @@
 // an explicit role-capability grant of it is refused. It is not ordinal;
 // readers never compare audience values numerically.
 //
+// A contract that declares `bones.v1.default_roles` may not use this audience:
+// its capabilities leave the audience unset, and an unset audience grants the
+// capability to nobody beside those roles, so `admin` and `member` hold it
+// only through a default role that names it in `groups`. Such a group is
+// marked relay-only by `bones.v1.relay_only_capabilities`.
+//
 // PLATFORM_OPERATORS marks an operator capability group, the only source of the
 // service's operator vocabulary. No default grant holds it. It is granted only
 // to a role in the platform organization, bound only to a person, and never
@@ -469,9 +475,9 @@
 // `admin` is otherwise granted explicitly. Unset, or
 // CAPABILITY_AUDIENCE_UNSPECIFIED, means the capability is never part of a
 // default grant: it is reachable only through an explicit role-capability
-// grant. Declaring an audience is the provider's statement of who the
-// capability is for, never a grant by itself; the authority applies it
-// through the ordinary guarded grant path.
+// grant or a default role that names it. Declaring an audience is the
+// provider's statement of who the capability is for, never a grant by itself;
+// the authority applies it through the ordinary guarded grant path.
 //
 // Usage:
 //
@@ -486,6 +492,36 @@
 // of platform agreements come before the product is enabled. A financial
 // capability never declares one.
 
+// `bones.v1.relay_only_capabilities` marks a capability this contract provides
+// as relay-only: it confers its scopes only over the relay of a product that
+// consumes it, never in a person's own session. Relay-only is a property of the
+// group, apart from who holds it. The option grants the capability to nobody:
+// it is how a default role holds a group that is usable only through a
+// product, which an audience cannot say in a contract that declares default
+// roles. The authority reads relay-only from this option as it does from
+// MEMBERS_RELAYED, under the same refusals: an explicit role-capability grant
+// is refused, and the capability's scopes overlap no other binding in the
+// partition.
+//
+// This option carries no validation of its own. Across one contract's
+// descriptor set, the contract compilers refuse an entry when any item holds,
+// and the authority refuses it again at registration:
+//   - it is not a capability the contract provides, exactly as `capability` or
+//     `provided_capabilities` names it;
+//   - it is listed twice.
+//
+// Usage:
+//
+//   service PeopleService {
+//     option (bones.v1.provided_capabilities) = "profile.people";
+//     option (bones.v1.relay_only_capabilities) = "profile.people";
+//     option (bones.v1.default_roles) = {
+//       name: "profile:people-reader",
+//       label: { text: "People reader" },
+//       groups: ["profile.people"]
+//     };
+//   }
+
 // `bones.v1.default_roles` declares the roles a product asks the authority to
 // create, locked, in every organization that enables it, and to include in
 // that organization's `admin`. Each entry names the role, the label a person
@@ -493,6 +529,17 @@
 // (`groups`), other roles (`includes`) and groups of consumed capabilities
 // (`consumed_groups`). A group is a capability, named in full
 // ("billing.orders", never "orders").
+//
+// A role's `audience` names the platform roles that include it:
+//
+//   unset, or CAPABILITY_AUDIENCE_UNSPECIFIED -> admin
+//   CAPABILITY_AUDIENCE_MEMBERS               -> admin, member
+//   CAPABILITY_AUDIENCE_EVERYONE              -> admin, member, viewer
+//
+// Each is a visible include an administrator can remove, and no later
+// application of the contract puts it back. A financial capability is never
+// declared on a role with an audience: an administrator holds it through the
+// included roles, and anyone else only through a role given to them by name.
 //
 // An included role is a role of the same contract, a default role of a provider
 // the contract consumes, or the platform's `member` or `viewer`. A consumed
@@ -531,12 +578,21 @@
 //       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included;
 //   D8: an included role is unknown, or the contract does not consume every
 //       group of its provider that the role holds;
-//   D9: includes form a cycle or run more than 4 levels deep;
+//   D9: includes form a cycle, counting the include an audience adds to
+//       `member` or `viewer`, or run more than 4 levels deep, counting the
+//       includes roles declare and not the one an audience adds;
 //   D10: an include or a consumed group reaches an approval group, a
 //       platform-operator group or a group conferring a service-only `svc:`
 //       scope;
 //   D11: a consumed group is one the contract does not consume, or its provider
-//       declares default roles.
+//       declares default roles;
+//   D12: a role's `audience` is other than CAPABILITY_AUDIENCE_UNSPECIFIED,
+//       CAPABILITY_AUDIENCE_MEMBERS or CAPABILITY_AUDIENCE_EVERYONE;
+//   D13: a role whose `audience` is CAPABILITY_AUDIENCE_MEMBERS or
+//       CAPABILITY_AUDIENCE_EVERYONE holds, through `groups`, an include or a
+//       consumed group, a CAPABILITY_AUDIENCE_PURCHASERS group, a
+//       CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS group or a group
+//       conferring a service-only `svc:` scope.
 //
 // Usage:
 //
@@ -547,7 +603,8 @@
 //       label: { text: "Front desk" },
 //       groups: ["billing.orders"],
 //       includes: ["viewer"],
-//       consumed_groups: ["notify.templates"]
+//       consumed_groups: ["notify.templates"],
+//       audience: CAPABILITY_AUDIENCE_MEMBERS
 //     };
 //   }
 
@@ -1076,7 +1133,7 @@ import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
  * Describes the file bones/v1/annotations.proto.
  */
 export const file_bones_v1_annotations = /*@__PURE__*/
-  fileDesc("Chpib25lcy92MS9hbm5vdGF0aW9ucy5wcm90bxIIYm9uZXMudjEidgoLRGVmYXVsdFJvbGUSDAoEbmFtZRgBIAEoCRIeCgVsYWJlbBgCIAEoCzIPLmJvbmVzLnYxLkxhYmVsEg4KBmdyb3VwcxgDIAMoCRIQCghpbmNsdWRlcxgEIAMoCRIXCg9jb25zdW1lZF9ncm91cHMYBSADKAkiNwoSRW5mb3JjZWRQZXJtaXNzaW9uEg0KBXNjb3BlGAEgASgJEhIKCmNhcGFiaWxpdHkYAiABKAkiSQoTRXJyb3JBcmdEZWNsYXJhdGlvbhIMCgRuYW1lGAEgASgJEiQKBGtpbmQYAiABKA4yFi5ib25lcy52MS5FcnJvckFyZ0tpbmQiMgoSUmVxdWlyZWRDYXBhYmlsaXR5EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJIoMBCgVMYWJlbBIMCgR0ZXh0GAEgASgJEjcKDHRyYW5zbGF0aW9ucxgCIAMoCzIhLmJvbmVzLnYxLkxhYmVsLlRyYW5zbGF0aW9uc0VudHJ5GjMKEVRyYW5zbGF0aW9uc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiPwoPQ2FwYWJpbGl0eUxhYmVsEgwKBG5hbWUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbCJ6Cg9QZXJtaXNzaW9uTGFiZWwSDQoFc2NvcGUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbBI4ChBhZ2VudF9kaXNjbG9zdXJlGAMgASgLMh4uYm9uZXMudjEuQWdlbnREaXNjbG9zdXJlTGFiZWwiZQoUQWdlbnREaXNjbG9zdXJlTGFiZWwSHQoEdGV4dBgBIAEoCzIPLmJvbmVzLnYxLkxhYmVsEi4KFWRhdGFfZGVzdGluYXRpb25fbm90ZRgCIAEoCzIPLmJvbmVzLnYxLkxhYmVsIkMKD0FnZW50RGlzY2xvc3VyZRISCghyZXF1aXJlcxgBIAEoCUgAEg4KBG9wZW4YAiABKAhIAEIMCgpkaXNjbG9zdXJlIkQKC0Jyb2tlclNjb3BlEhIKCmNhcGFiaWxpdHkYASABKAkSDQoFc2NvcGUYAiABKAkSEgoKaW1wbGllZF9ieRgDIAEoCSI2ChBDYXBhYmlsaXR5U2NvcGVzEhIKCmNhcGFiaWxpdHkYASABKAkSDgoGc2NvcGVzGAIgAygJIkgKEkFwcHJvdmFsQ2FwYWJpbGl0eRISCgpjYXBhYmlsaXR5GAEgASgJEh4KBWxhYmVsGAIgASgLMg8uYm9uZXMudjEuTGFiZWwimwEKCUF1dGh6UnVsZRIhCgRraW5kGAEgASgOMhMuYm9uZXMudjEuQXV0aHpLaW5kEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1aXJlcxgDIAMoCRIbChNjb25zdW1lcl9wZXJtaXNzaW9uGAQgASgJEg4KBmFkbWl0cxgFIAMoCRIcChRvd25lcl9yZWxheWVkX3BlcnNvbhgGIAEoCCLaAQoSQXR0cmlidXRlRGltZW5zaW9uEgwKBG5hbWUYASABKAkSJQoEdHlwZRgCIAEoDjIXLmJvbmVzLnYxLkF0dHJpYnV0ZVR5cGUSLQoIcG9sYXJpdHkYAyABKA4yGy5ib25lcy52MS5BdHRyaWJ1dGVQb2xhcml0eRItCghtYXRjaGluZxgEIAEoDjIbLmJvbmVzLnYxLkF0dHJpYnV0ZU1hdGNoaW5nEhEKCXNlcGFyYXRvchgFIAEoCRIeCgVsYWJlbBgGIAEoCzIPLmJvbmVzLnYxLkxhYmVsIj0KDU1jcFByb2plY3Rpb24SDQoFdGl0bGUYAiABKAkSEAoIYWRkaXRpdmUYAyABKAhKBAgBEAJSBXNoYXBlImIKDlJlc291cmNlT3B0aW9uEgwKBHR5cGUYASABKAkSFgoOaWRlbnRpdHlfZmllbGQYAiABKAkSKgoHbWV0aG9kcxgDIAEoCzIZLmJvbmVzLnYxLlJlc291cmNlTWV0aG9kcyJcCg9SZXNvdXJjZU1ldGhvZHMSDgoGY3JlYXRlGAEgASgJEgsKA2dldBgCIAEoCRIOCgZ1cGRhdGUYAyABKAkSDgoGZGVsZXRlGAQgASgJEgwKBGxpc3QYBSABKAkiMwoRQXV0b21hdGlvblRyaWdnZXISHgoFbGFiZWwYASABKAsyDy5ib25lcy52MS5MYWJlbCKHAgoQQXV0b21hdGlvbkFjdGlvbhIeCgVsYWJlbBgBIAEoCzIPLmJvbmVzLnYxLkxhYmVsEiYKBmVmZmVjdBgCIAEoDjIWLmJvbmVzLnYxLkFjdGlvbkVmZmVjdBIuCgtpZGVtcG90ZW5jeRgDIAEoDjIZLmJvbmVzLnYxLklkZW1wb3RlbmN5TW9kZRIeChZpZGVtcG90ZW5jeV9rZXlfZmllbGRzGAQgAygJEhcKD3BlcnNvbl9yZXNlcnZlZBgFIAEoCBIWCg5wbGFubmVyX3Bpbm5lZBgGIAEoCBIqCghyZXNvbHZlcxgHIAEoCzIYLmJvbmVzLnYxLkVudGl0eVJlc29sdmVyIn0KDkVudGl0eVJlc29sdmVyEhMKC3F1ZXJ5X2ZpZWxkGAEgASgJEhUKDXJlc3VsdHNfZmllbGQYAiABKAkSEwoLdmFsdWVfZmllbGQYAyABKAkSEwoLbGFiZWxfZmllbGQYBCABKAkSFQoNbG9va3VwX21ldGhvZBgFIAEoCSJACg5GaWVsZFJlZmVyZW5jZRIPCgVmaWVsZBgBIAEoCUgAEhMKCXByaW5jaXBhbBgCIAEoCEgAQggKBnRhcmdldCqcAQoMRXJyb3JBcmdLaW5kEh4KGkVSUk9SX0FSR19LSU5EX1VOU1BFQ0lGSUVEEAASGQoVRVJST1JfQVJHX0tJTkRfU1RSSU5HEAESGAoURVJST1JfQVJHX0tJTkRfSU5UNjQQAhIZChVFUlJPUl9BUkdfS0lORF9ET1VCTEUQAxIcChhFUlJPUl9BUkdfS0lORF9USU1FU1RBTVAQBCr/AgoSQ2FwYWJpbGl0eUF1ZGllbmNlEiMKH0NBUEFCSUxJVFlfQVVESUVOQ0VfVU5TUEVDSUZJRUQQABImCiJDQVBBQklMSVRZX0FVRElFTkNFX0FETUlOSVNUUkFUT1JTEAESHwobQ0FQQUJJTElUWV9BVURJRU5DRV9NRU1CRVJTEAISIAocQ0FQQUJJTElUWV9BVURJRU5DRV9FVkVSWU9ORRADEicKI0NBUEFCSUxJVFlfQVVESUVOQ0VfTUVNQkVSU19SRUxBWUVEEAQSKgomQ0FQQUJJTElUWV9BVURJRU5DRV9QTEFURk9STV9PUEVSQVRPUlMQBRIiCh5DQVBBQklMSVRZX0FVRElFTkNFX1BVUkNIQVNFUlMQBhIrCidDQVBBQklMSVRZX0FVRElFTkNFX09SR0FOSVpBVElPTl9QRU9QTEUQBxIzCi9DQVBBQklMSVRZX0FVRElFTkNFX09SR0FOSVpBVElPTl9BRE1JTklTVFJBVE9SUxAIKo0BCglBdXRoektpbmQSGgoWQVVUSFpfS0lORF9VTlNQRUNJRklFRBAAEhUKEUFVVEhaX0tJTkRfUFVCTElDEAMSHAoYQVVUSFpfS0lORF9BVVRIRU5USUNBVEVEEAQiBAgBEAEiBAgCEAIqEkFVVEhaX0tJTkRfU0VSVklDRSoPQVVUSFpfS0lORF9VU0VSKmMKDUF0dHJpYnV0ZVR5cGUSHgoaQVRUUklCVVRFX1RZUEVfVU5TUEVDSUZJRUQQABIZChVBVFRSSUJVVEVfVFlQRV9TVFJJTkcQARIXChNBVFRSSUJVVEVfVFlQRV9VVUlEEAIqegoRQXR0cmlidXRlUG9sYXJpdHkSIgoeQVRUUklCVVRFX1BPTEFSSVRZX1VOU1BFQ0lGSUVEEAASHgoaQVRUUklCVVRFX1BPTEFSSVRZX0dSQU5URUQQARIhCh1BVFRSSUJVVEVfUE9MQVJJVFlfTkFSUk9XQUJMRRACKnwKEUF0dHJpYnV0ZU1hdGNoaW5nEiIKHkFUVFJJQlVURV9NQVRDSElOR19VTlNQRUNJRklFRBAAEhwKGEFUVFJJQlVURV9NQVRDSElOR19FWEFDVBABEiUKIUFUVFJJQlVURV9NQVRDSElOR19TRUdNRU5UX1BSRUZJWBACKrcBCglDYWxsU2hhcGUSGgoWQ0FMTF9TSEFQRV9VTlNQRUNJRklFRBAAEhQKEENBTExfU0hBUEVfVU5BUlkQARIcChhDQUxMX1NIQVBFX0NMSUVOVF9TVFJFQU0QAhIcChhDQUxMX1NIQVBFX0ZJTklURV9TVFJFQU0QAxIfChtDQUxMX1NIQVBFX1VOQk9VTkRFRF9TVFJFQU0QBBIbChdDQUxMX1NIQVBFX0xPTkdfUlVOTklORxAFKqcBCgxBY3Rpb25FZmZlY3QSHQoZQUNUSU9OX0VGRkVDVF9VTlNQRUNJRklFRBAAEhYKEkFDVElPTl9FRkZFQ1RfUFVSRRABEhsKF0FDVElPTl9FRkZFQ1RfRVBIRU1FUkFMEAISHQoZQUNUSU9OX0VGRkVDVF9DT01QRU5TQUJMRRADEiQKIEFDVElPTl9FRkZFQ1RfUE9JTlRfT0ZfTk9fUkVUVVJOEAQqbQoPSWRlbXBvdGVuY3lNb2RlEiAKHElERU1QT1RFTkNZX01PREVfVU5TUEVDSUZJRUQQABIcChhJREVNUE9URU5DWV9NT0RFX05BVFVSQUwQARIaChZJREVNUE9URU5DWV9NT0RFX0tFWUVEEAIqxQEKEkRhdGFDbGFzc2lmaWNhdGlvbhIjCh9EQVRBX0NMQVNTSUZJQ0FUSU9OX1VOU1BFQ0lGSUVEEAASHgoaREFUQV9DTEFTU0lGSUNBVElPTl9QVUJMSUMQARIgChxEQVRBX0NMQVNTSUZJQ0FUSU9OX0lOVEVSTkFMEAISJAogREFUQV9DTEFTU0lGSUNBVElPTl9DT05GSURFTlRJQUwQAxIiCh5EQVRBX0NMQVNTSUZJQ0FUSU9OX1JFU1RSSUNURUQQBCpYCgtWYWx1ZUZvcm1hdBIcChhWQUxVRV9GT1JNQVRfVU5TUEVDSUZJRUQQABIVChFWQUxVRV9GT1JNQVRfVVVJRBABEhQKEFZBTFVFX0ZPUk1BVF9VUkkQAjpCCgpjYXBhYmlsaXR5Eh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI22twIgASgJUgpjYXBhYmlsaXR5OnUKFXJlcXVpcmVkX2NhcGFiaWxpdGllcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiOtrcCIAMoCzIcLmJvbmVzLnYxLlJlcXVpcmVkQ2FwYWJpbGl0eVIUcmVxdWlyZWRDYXBhYmlsaXRpZXM6VwoVcHJvdmlkZWRfY2FwYWJpbGl0aWVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI+2twIgAygJUhRwcm92aWRlZENhcGFiaWxpdGllczpqChFjYXBhYmlsaXR5X2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiQtrcCIAMoCzIZLmJvbmVzLnYxLkNhcGFiaWxpdHlMYWJlbFIQY2FwYWJpbGl0eUxhYmVsczpqChFwZXJtaXNzaW9uX2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiRtrcCIAMoCzIZLmJvbmVzLnYxLlBlcm1pc3Npb25MYWJlbFIQcGVybWlzc2lvbkxhYmVsczpvChZwcm92aWRlZF9icm9rZXJfc2NvcGVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGJK2twIgAygLMhUuYm9uZXMudjEuQnJva2VyU2NvcGVSFHByb3ZpZGVkQnJva2VyU2NvcGVzOnEKE2NhcGFiaWxpdHlfYXVkaWVuY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYk7a3AiABKA4yHC5ib25lcy52MS5DYXBhYmlsaXR5QXVkaWVuY2VSEmNhcGFiaWxpdHlBdWRpZW5jZTprChFjYXBhYmlsaXR5X3Njb3BlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiUtrcCIAMoCzIaLmJvbmVzLnYxLkNhcGFiaWxpdHlTY29wZXNSEGNhcGFiaWxpdHlTY29wZXM6YAoKYXR0cmlidXRlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiWtrcCIAMoCzIcLmJvbmVzLnYxLkF0dHJpYnV0ZURpbWVuc2lvblIKYXR0cmlidXRlczp1ChVhcHByb3ZhbF9jYXBhYmlsaXRpZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYqLa3AiADKAsyHC5ib25lcy52MS5BcHByb3ZhbENhcGFiaWxpdHlSFGFwcHJvdmFsQ2FwYWJpbGl0aWVzOmoKH2ludml0YXRpb25fcmVmZXJlbmNlX25hbWVzcGFjZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYrba3AiADKAlSHWludml0YXRpb25SZWZlcmVuY2VOYW1lc3BhY2VzOnMKFGVuZm9yY2VkX3Blcm1pc3Npb25zEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGLC2twIgAygLMhwuYm9uZXMudjEuRW5mb3JjZWRQZXJtaXNzaW9uUhNlbmZvcmNlZFBlcm1pc3Npb25zOl4KDWRlZmF1bHRfcm9sZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYsra3AiADKAsyFS5ib25lcy52MS5EZWZhdWx0Um9sZVIMZGVmYXVsdFJvbGVzOjkKBmVycm9ycxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGIu2twIgAygJUgZlcnJvcnM6TAoFYXV0aHoSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiMtrcCIAEoCzITLmJvbmVzLnYxLkF1dGh6UnVsZVIFYXV0aHo6TAoDbWNwEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYl7a3AiABKAsyFy5ib25lcy52MS5NY3BQcm9qZWN0aW9uUgNtY3A6VQoKY2FsbF9zaGFwZRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJq2twIgASgOMhMuYm9uZXMudjEuQ2FsbFNoYXBlUgljYWxsU2hhcGU6PAoIYmF0Y2hfb2YSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiftrcCIAEoCVIHYmF0Y2hPZjpqChFhdXRvbWF0aW9uX2FjdGlvbhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJy2twIgASgLMhouYm9uZXMudjEuQXV0b21hdGlvbkFjdGlvblIQYXV0b21hdGlvbkFjdGlvbjpHCg5saXN0X3N0cmVhbV9vZhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGKO2twIgASgJUgxsaXN0U3RyZWFtT2Y6SgoPaWRlbXBvdGVuY3lfa2V5Eh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYp7a3AiABKAhSDmlkZW1wb3RlbmN5S2V5OkIKC2RvY3NfcHVibGljEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYrra3AiABKAhSCmRvY3NQdWJsaWM6WAoIcmVzb3VyY2USHy5nb29nbGUucHJvdG9idWYuTWVzc2FnZU9wdGlvbnMYmba3AiABKAsyGC5ib25lcy52MS5SZXNvdXJjZU9wdGlvblIIcmVzb3VyY2U6bgoSYXV0b21hdGlvbl90cmlnZ2VyEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGJu2twIgASgLMhsuYm9uZXMudjEuQXV0b21hdGlvblRyaWdnZXJSEWF1dG9tYXRpb25UcmlnZ2VyOkMKC2luc3RhbmNlX29mEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGKG2twIgASgJUgppbnN0YW5jZU9mOjQKBGF0dHISHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGJi2twIgASgJUgRhdHRyOmYKDmNsYXNzaWZpY2F0aW9uEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxidtrcCIAEoDjIcLmJvbmVzLnYxLkRhdGFDbGFzc2lmaWNhdGlvblIOY2xhc3NpZmljYXRpb246OgoHbWVhbmluZxIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYoLa3AiABKAlSB21lYW5pbmc6RwoOZGVmYXVsdGVkX2Zyb20SHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKK2twIgASgJUg1kZWZhdWx0ZWRGcm9tOjsKCHR5cGVkX2J5Eh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiktrcCIAEoCVIHdHlwZWRCeTpICg9uZXN0ZWRfd3JpdGVfb2YSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKW2twIgASgJUg1uZXN0ZWRXcml0ZU9mOk8KBmZvcm1hdBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYqba3AiABKA4yFS5ib25lcy52MS5WYWx1ZUZvcm1hdFIGZm9ybWF0OloKCnJlZmVyZW5jZXMSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKq2twIgASgLMhguYm9uZXMudjEuRmllbGRSZWZlcmVuY2VSCnJlZmVyZW5jZXM6RQoNZ3VhcmRfZmFjdG9yeRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYr7a3AiABKAlSDGd1YXJkRmFjdG9yeTpHCg5wZXJtaXNzaW9uX2tleRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYsba3AiABKAhSDXBlcm1pc3Npb25LZXk6SAoPb21pdF9mcm9tX3ByaW50Eh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiztrcCIAEoCFINb21pdEZyb21QcmludDpECgx0cmFuc2xhdGFibGUSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGLS2twIgASgIUgx0cmFuc2xhdGFibGU6ZgoQYWdlbnRfZGlzY2xvc3VyZRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYtra3AiABKAsyGS5ib25lcy52MS5BZ2VudERpc2Nsb3N1cmVSD2FnZW50RGlzY2xvc3VyZTpFCgtvdXRwdXRfb25seRIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGKu2twIgASgIUgpvdXRwdXRPbmx5OmIKCmVycm9yX2FyZ3MSIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxistrcCIAMoCzIdLmJvbmVzLnYxLkVycm9yQXJnRGVjbGFyYXRpb25SCWVycm9yQXJnc2IGcHJvdG8z", [file_google_protobuf_descriptor]);
+  fileDesc("Chpib25lcy92MS9hbm5vdGF0aW9ucy5wcm90bxIIYm9uZXMudjEipgEKC0RlZmF1bHRSb2xlEgwKBG5hbWUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbBIOCgZncm91cHMYAyADKAkSEAoIaW5jbHVkZXMYBCADKAkSFwoPY29uc3VtZWRfZ3JvdXBzGAUgAygJEi4KCGF1ZGllbmNlGAYgASgOMhwuYm9uZXMudjEuQ2FwYWJpbGl0eUF1ZGllbmNlIjcKEkVuZm9yY2VkUGVybWlzc2lvbhINCgVzY29wZRgBIAEoCRISCgpjYXBhYmlsaXR5GAIgASgJIkkKE0Vycm9yQXJnRGVjbGFyYXRpb24SDAoEbmFtZRgBIAEoCRIkCgRraW5kGAIgASgOMhYuYm9uZXMudjEuRXJyb3JBcmdLaW5kIjIKElJlcXVpcmVkQ2FwYWJpbGl0eRIMCgRuYW1lGAEgASgJEg4KBnNjb3BlcxgCIAMoCSKDAQoFTGFiZWwSDAoEdGV4dBgBIAEoCRI3Cgx0cmFuc2xhdGlvbnMYAiADKAsyIS5ib25lcy52MS5MYWJlbC5UcmFuc2xhdGlvbnNFbnRyeRozChFUcmFuc2xhdGlvbnNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIj8KD0NhcGFiaWxpdHlMYWJlbBIMCgRuYW1lGAEgASgJEh4KBWxhYmVsGAIgASgLMg8uYm9uZXMudjEuTGFiZWwiegoPUGVybWlzc2lvbkxhYmVsEg0KBXNjb3BlGAEgASgJEh4KBWxhYmVsGAIgASgLMg8uYm9uZXMudjEuTGFiZWwSOAoQYWdlbnRfZGlzY2xvc3VyZRgDIAEoCzIeLmJvbmVzLnYxLkFnZW50RGlzY2xvc3VyZUxhYmVsImUKFEFnZW50RGlzY2xvc3VyZUxhYmVsEh0KBHRleHQYASABKAsyDy5ib25lcy52MS5MYWJlbBIuChVkYXRhX2Rlc3RpbmF0aW9uX25vdGUYAiABKAsyDy5ib25lcy52MS5MYWJlbCJDCg9BZ2VudERpc2Nsb3N1cmUSEgoIcmVxdWlyZXMYASABKAlIABIOCgRvcGVuGAIgASgISABCDAoKZGlzY2xvc3VyZSJECgtCcm9rZXJTY29wZRISCgpjYXBhYmlsaXR5GAEgASgJEg0KBXNjb3BlGAIgASgJEhIKCmltcGxpZWRfYnkYAyABKAkiNgoQQ2FwYWJpbGl0eVNjb3BlcxISCgpjYXBhYmlsaXR5GAEgASgJEg4KBnNjb3BlcxgCIAMoCSJIChJBcHByb3ZhbENhcGFiaWxpdHkSEgoKY2FwYWJpbGl0eRgBIAEoCRIeCgVsYWJlbBgCIAEoCzIPLmJvbmVzLnYxLkxhYmVsIpsBCglBdXRoelJ1bGUSIQoEa2luZBgBIAEoDjITLmJvbmVzLnYxLkF1dGh6S2luZBIOCgZyZWFzb24YAiABKAkSEAoIcmVxdWlyZXMYAyADKAkSGwoTY29uc3VtZXJfcGVybWlzc2lvbhgEIAEoCRIOCgZhZG1pdHMYBSADKAkSHAoUb3duZXJfcmVsYXllZF9wZXJzb24YBiABKAgi2gEKEkF0dHJpYnV0ZURpbWVuc2lvbhIMCgRuYW1lGAEgASgJEiUKBHR5cGUYAiABKA4yFy5ib25lcy52MS5BdHRyaWJ1dGVUeXBlEi0KCHBvbGFyaXR5GAMgASgOMhsuYm9uZXMudjEuQXR0cmlidXRlUG9sYXJpdHkSLQoIbWF0Y2hpbmcYBCABKA4yGy5ib25lcy52MS5BdHRyaWJ1dGVNYXRjaGluZxIRCglzZXBhcmF0b3IYBSABKAkSHgoFbGFiZWwYBiABKAsyDy5ib25lcy52MS5MYWJlbCI9Cg1NY3BQcm9qZWN0aW9uEg0KBXRpdGxlGAIgASgJEhAKCGFkZGl0aXZlGAMgASgISgQIARACUgVzaGFwZSJiCg5SZXNvdXJjZU9wdGlvbhIMCgR0eXBlGAEgASgJEhYKDmlkZW50aXR5X2ZpZWxkGAIgASgJEioKB21ldGhvZHMYAyABKAsyGS5ib25lcy52MS5SZXNvdXJjZU1ldGhvZHMiXAoPUmVzb3VyY2VNZXRob2RzEg4KBmNyZWF0ZRgBIAEoCRILCgNnZXQYAiABKAkSDgoGdXBkYXRlGAMgASgJEg4KBmRlbGV0ZRgEIAEoCRIMCgRsaXN0GAUgASgJIjMKEUF1dG9tYXRpb25UcmlnZ2VyEh4KBWxhYmVsGAEgASgLMg8uYm9uZXMudjEuTGFiZWwihwIKEEF1dG9tYXRpb25BY3Rpb24SHgoFbGFiZWwYASABKAsyDy5ib25lcy52MS5MYWJlbBImCgZlZmZlY3QYAiABKA4yFi5ib25lcy52MS5BY3Rpb25FZmZlY3QSLgoLaWRlbXBvdGVuY3kYAyABKA4yGS5ib25lcy52MS5JZGVtcG90ZW5jeU1vZGUSHgoWaWRlbXBvdGVuY3lfa2V5X2ZpZWxkcxgEIAMoCRIXCg9wZXJzb25fcmVzZXJ2ZWQYBSABKAgSFgoOcGxhbm5lcl9waW5uZWQYBiABKAgSKgoIcmVzb2x2ZXMYByABKAsyGC5ib25lcy52MS5FbnRpdHlSZXNvbHZlciJ9Cg5FbnRpdHlSZXNvbHZlchITCgtxdWVyeV9maWVsZBgBIAEoCRIVCg1yZXN1bHRzX2ZpZWxkGAIgASgJEhMKC3ZhbHVlX2ZpZWxkGAMgASgJEhMKC2xhYmVsX2ZpZWxkGAQgASgJEhUKDWxvb2t1cF9tZXRob2QYBSABKAkiQAoORmllbGRSZWZlcmVuY2USDwoFZmllbGQYASABKAlIABITCglwcmluY2lwYWwYAiABKAhIAEIICgZ0YXJnZXQqnAEKDEVycm9yQXJnS2luZBIeChpFUlJPUl9BUkdfS0lORF9VTlNQRUNJRklFRBAAEhkKFUVSUk9SX0FSR19LSU5EX1NUUklORxABEhgKFEVSUk9SX0FSR19LSU5EX0lOVDY0EAISGQoVRVJST1JfQVJHX0tJTkRfRE9VQkxFEAMSHAoYRVJST1JfQVJHX0tJTkRfVElNRVNUQU1QEAQq/wIKEkNhcGFiaWxpdHlBdWRpZW5jZRIjCh9DQVBBQklMSVRZX0FVRElFTkNFX1VOU1BFQ0lGSUVEEAASJgoiQ0FQQUJJTElUWV9BVURJRU5DRV9BRE1JTklTVFJBVE9SUxABEh8KG0NBUEFCSUxJVFlfQVVESUVOQ0VfTUVNQkVSUxACEiAKHENBUEFCSUxJVFlfQVVESUVOQ0VfRVZFUllPTkUQAxInCiNDQVBBQklMSVRZX0FVRElFTkNFX01FTUJFUlNfUkVMQVlFRBAEEioKJkNBUEFCSUxJVFlfQVVESUVOQ0VfUExBVEZPUk1fT1BFUkFUT1JTEAUSIgoeQ0FQQUJJTElUWV9BVURJRU5DRV9QVVJDSEFTRVJTEAYSKwonQ0FQQUJJTElUWV9BVURJRU5DRV9PUkdBTklaQVRJT05fUEVPUExFEAcSMwovQ0FQQUJJTElUWV9BVURJRU5DRV9PUkdBTklaQVRJT05fQURNSU5JU1RSQVRPUlMQCCqNAQoJQXV0aHpLaW5kEhoKFkFVVEhaX0tJTkRfVU5TUEVDSUZJRUQQABIVChFBVVRIWl9LSU5EX1BVQkxJQxADEhwKGEFVVEhaX0tJTkRfQVVUSEVOVElDQVRFRBAEIgQIARABIgQIAhACKhJBVVRIWl9LSU5EX1NFUlZJQ0UqD0FVVEhaX0tJTkRfVVNFUipjCg1BdHRyaWJ1dGVUeXBlEh4KGkFUVFJJQlVURV9UWVBFX1VOU1BFQ0lGSUVEEAASGQoVQVRUUklCVVRFX1RZUEVfU1RSSU5HEAESFwoTQVRUUklCVVRFX1RZUEVfVVVJRBACKnoKEUF0dHJpYnV0ZVBvbGFyaXR5EiIKHkFUVFJJQlVURV9QT0xBUklUWV9VTlNQRUNJRklFRBAAEh4KGkFUVFJJQlVURV9QT0xBUklUWV9HUkFOVEVEEAESIQodQVRUUklCVVRFX1BPTEFSSVRZX05BUlJPV0FCTEUQAip8ChFBdHRyaWJ1dGVNYXRjaGluZxIiCh5BVFRSSUJVVEVfTUFUQ0hJTkdfVU5TUEVDSUZJRUQQABIcChhBVFRSSUJVVEVfTUFUQ0hJTkdfRVhBQ1QQARIlCiFBVFRSSUJVVEVfTUFUQ0hJTkdfU0VHTUVOVF9QUkVGSVgQAiq3AQoJQ2FsbFNoYXBlEhoKFkNBTExfU0hBUEVfVU5TUEVDSUZJRUQQABIUChBDQUxMX1NIQVBFX1VOQVJZEAESHAoYQ0FMTF9TSEFQRV9DTElFTlRfU1RSRUFNEAISHAoYQ0FMTF9TSEFQRV9GSU5JVEVfU1RSRUFNEAMSHwobQ0FMTF9TSEFQRV9VTkJPVU5ERURfU1RSRUFNEAQSGwoXQ0FMTF9TSEFQRV9MT05HX1JVTk5JTkcQBSqnAQoMQWN0aW9uRWZmZWN0Eh0KGUFDVElPTl9FRkZFQ1RfVU5TUEVDSUZJRUQQABIWChJBQ1RJT05fRUZGRUNUX1BVUkUQARIbChdBQ1RJT05fRUZGRUNUX0VQSEVNRVJBTBACEh0KGUFDVElPTl9FRkZFQ1RfQ09NUEVOU0FCTEUQAxIkCiBBQ1RJT05fRUZGRUNUX1BPSU5UX09GX05PX1JFVFVSThAEKm0KD0lkZW1wb3RlbmN5TW9kZRIgChxJREVNUE9URU5DWV9NT0RFX1VOU1BFQ0lGSUVEEAASHAoYSURFTVBPVEVOQ1lfTU9ERV9OQVRVUkFMEAESGgoWSURFTVBPVEVOQ1lfTU9ERV9LRVlFRBACKsUBChJEYXRhQ2xhc3NpZmljYXRpb24SIwofREFUQV9DTEFTU0lGSUNBVElPTl9VTlNQRUNJRklFRBAAEh4KGkRBVEFfQ0xBU1NJRklDQVRJT05fUFVCTElDEAESIAocREFUQV9DTEFTU0lGSUNBVElPTl9JTlRFUk5BTBACEiQKIERBVEFfQ0xBU1NJRklDQVRJT05fQ09ORklERU5USUFMEAMSIgoeREFUQV9DTEFTU0lGSUNBVElPTl9SRVNUUklDVEVEEAQqWAoLVmFsdWVGb3JtYXQSHAoYVkFMVUVfRk9STUFUX1VOU1BFQ0lGSUVEEAASFQoRVkFMVUVfRk9STUFUX1VVSUQQARIUChBWQUxVRV9GT1JNQVRfVVJJEAI6QgoKY2FwYWJpbGl0eRIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiNtrcCIAEoCVIKY2FwYWJpbGl0eTp1ChVyZXF1aXJlZF9jYXBhYmlsaXRpZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYjra3AiADKAsyHC5ib25lcy52MS5SZXF1aXJlZENhcGFiaWxpdHlSFHJlcXVpcmVkQ2FwYWJpbGl0aWVzOlcKFXByb3ZpZGVkX2NhcGFiaWxpdGllcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiPtrcCIAMoCVIUcHJvdmlkZWRDYXBhYmlsaXRpZXM6agoRY2FwYWJpbGl0eV9sYWJlbHMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYkLa3AiADKAsyGS5ib25lcy52MS5DYXBhYmlsaXR5TGFiZWxSEGNhcGFiaWxpdHlMYWJlbHM6agoRcGVybWlzc2lvbl9sYWJlbHMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYkba3AiADKAsyGS5ib25lcy52MS5QZXJtaXNzaW9uTGFiZWxSEHBlcm1pc3Npb25MYWJlbHM6bwoWcHJvdmlkZWRfYnJva2VyX3Njb3BlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiStrcCIAMoCzIVLmJvbmVzLnYxLkJyb2tlclNjb3BlUhRwcm92aWRlZEJyb2tlclNjb3BlczpxChNjYXBhYmlsaXR5X2F1ZGllbmNlEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGJO2twIgASgOMhwuYm9uZXMudjEuQ2FwYWJpbGl0eUF1ZGllbmNlUhJjYXBhYmlsaXR5QXVkaWVuY2U6awoRY2FwYWJpbGl0eV9zY29wZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYlLa3AiADKAsyGi5ib25lcy52MS5DYXBhYmlsaXR5U2NvcGVzUhBjYXBhYmlsaXR5U2NvcGVzOmAKCmF0dHJpYnV0ZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYlra3AiADKAsyHC5ib25lcy52MS5BdHRyaWJ1dGVEaW1lbnNpb25SCmF0dHJpYnV0ZXM6dQoVYXBwcm92YWxfY2FwYWJpbGl0aWVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGKi2twIgAygLMhwuYm9uZXMudjEuQXBwcm92YWxDYXBhYmlsaXR5UhRhcHByb3ZhbENhcGFiaWxpdGllczpqCh9pbnZpdGF0aW9uX3JlZmVyZW5jZV9uYW1lc3BhY2VzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGK22twIgAygJUh1pbnZpdGF0aW9uUmVmZXJlbmNlTmFtZXNwYWNlczpzChRlbmZvcmNlZF9wZXJtaXNzaW9ucxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiwtrcCIAMoCzIcLmJvbmVzLnYxLkVuZm9yY2VkUGVybWlzc2lvblITZW5mb3JjZWRQZXJtaXNzaW9uczpeCg1kZWZhdWx0X3JvbGVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGLK2twIgAygLMhUuYm9uZXMudjEuRGVmYXVsdFJvbGVSDGRlZmF1bHRSb2xlczpaChdyZWxheV9vbmx5X2NhcGFiaWxpdGllcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxi4trcCIAMoCVIVcmVsYXlPbmx5Q2FwYWJpbGl0aWVzOjkKBmVycm9ycxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGIu2twIgAygJUgZlcnJvcnM6TAoFYXV0aHoSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiMtrcCIAEoCzITLmJvbmVzLnYxLkF1dGh6UnVsZVIFYXV0aHo6TAoDbWNwEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYl7a3AiABKAsyFy5ib25lcy52MS5NY3BQcm9qZWN0aW9uUgNtY3A6VQoKY2FsbF9zaGFwZRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJq2twIgASgOMhMuYm9uZXMudjEuQ2FsbFNoYXBlUgljYWxsU2hhcGU6PAoIYmF0Y2hfb2YSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiftrcCIAEoCVIHYmF0Y2hPZjpqChFhdXRvbWF0aW9uX2FjdGlvbhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJy2twIgASgLMhouYm9uZXMudjEuQXV0b21hdGlvbkFjdGlvblIQYXV0b21hdGlvbkFjdGlvbjpHCg5saXN0X3N0cmVhbV9vZhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGKO2twIgASgJUgxsaXN0U3RyZWFtT2Y6SgoPaWRlbXBvdGVuY3lfa2V5Eh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYp7a3AiABKAhSDmlkZW1wb3RlbmN5S2V5OkIKC2RvY3NfcHVibGljEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYrra3AiABKAhSCmRvY3NQdWJsaWM6WAoIcmVzb3VyY2USHy5nb29nbGUucHJvdG9idWYuTWVzc2FnZU9wdGlvbnMYmba3AiABKAsyGC5ib25lcy52MS5SZXNvdXJjZU9wdGlvblIIcmVzb3VyY2U6bgoSYXV0b21hdGlvbl90cmlnZ2VyEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGJu2twIgASgLMhsuYm9uZXMudjEuQXV0b21hdGlvblRyaWdnZXJSEWF1dG9tYXRpb25UcmlnZ2VyOkMKC2luc3RhbmNlX29mEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGKG2twIgASgJUgppbnN0YW5jZU9mOjQKBGF0dHISHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGJi2twIgASgJUgRhdHRyOmYKDmNsYXNzaWZpY2F0aW9uEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxidtrcCIAEoDjIcLmJvbmVzLnYxLkRhdGFDbGFzc2lmaWNhdGlvblIOY2xhc3NpZmljYXRpb246OgoHbWVhbmluZxIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYoLa3AiABKAlSB21lYW5pbmc6RwoOZGVmYXVsdGVkX2Zyb20SHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKK2twIgASgJUg1kZWZhdWx0ZWRGcm9tOjsKCHR5cGVkX2J5Eh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiktrcCIAEoCVIHdHlwZWRCeTpICg9uZXN0ZWRfd3JpdGVfb2YSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKW2twIgASgJUg1uZXN0ZWRXcml0ZU9mOk8KBmZvcm1hdBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYqba3AiABKA4yFS5ib25lcy52MS5WYWx1ZUZvcm1hdFIGZm9ybWF0OloKCnJlZmVyZW5jZXMSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKq2twIgASgLMhguYm9uZXMudjEuRmllbGRSZWZlcmVuY2VSCnJlZmVyZW5jZXM6RQoNZ3VhcmRfZmFjdG9yeRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYr7a3AiABKAlSDGd1YXJkRmFjdG9yeTpHCg5wZXJtaXNzaW9uX2tleRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYsba3AiABKAhSDXBlcm1pc3Npb25LZXk6SAoPb21pdF9mcm9tX3ByaW50Eh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiztrcCIAEoCFINb21pdEZyb21QcmludDpECgx0cmFuc2xhdGFibGUSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGLS2twIgASgIUgx0cmFuc2xhdGFibGU6ZgoQYWdlbnRfZGlzY2xvc3VyZRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYtra3AiABKAsyGS5ib25lcy52MS5BZ2VudERpc2Nsb3N1cmVSD2FnZW50RGlzY2xvc3VyZTpFCgtvdXRwdXRfb25seRIhLmdvb2dsZS5wcm90b2J1Zi5FbnVtVmFsdWVPcHRpb25zGKu2twIgASgIUgpvdXRwdXRPbmx5OmIKCmVycm9yX2FyZ3MSIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxistrcCIAMoCzIdLmJvbmVzLnYxLkVycm9yQXJnRGVjbGFyYXRpb25SCWVycm9yQXJnc2IGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * Describes the message bones.v1.DefaultRole.
@@ -1516,6 +1573,15 @@ export const default_roles = /*@__PURE__*/
   extDesc(file_bones_v1_annotations, 12);
 
 /**
+ * Provided capabilities that confer their scopes only over a consuming
+ * product's relay. See file header.
+ *
+ * @generated from extension: repeated string relay_only_capabilities = 5102392;
+ */
+export const relay_only_capabilities = /*@__PURE__*/
+  extDesc(file_bones_v1_annotations, 13);
+
+/**
  * Declared error variants for this RPC. Variant names are
  * ALL_CAPS_SNAKE and must match a value in the service's
  * companion error enum. See file header for full semantics.
@@ -1523,7 +1589,7 @@ export const default_roles = /*@__PURE__*/
  * @generated from extension: repeated string errors = 5102347;
  */
 export const errors = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 13);
+  extDesc(file_bones_v1_annotations, 14);
 
 /**
  * Declared authorization requirement for this RPC. Absent option
@@ -1532,7 +1598,7 @@ export const errors = /*@__PURE__*/
  * @generated from extension: bones.v1.AuthzRule authz = 5102348;
  */
 export const authz = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 14);
+  extDesc(file_bones_v1_annotations, 15);
 
 /**
  * Opts this RPC into the MCP projection. Absent means not projected. See
@@ -1541,7 +1607,7 @@ export const authz = /*@__PURE__*/
  * @generated from extension: bones.v1.McpProjection mcp = 5102359;
  */
 export const mcp = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 15);
+  extDesc(file_bones_v1_annotations, 16);
 
 /**
  * What kind of call this RPC is. Absent or UNSPECIFIED means derived from
@@ -1550,7 +1616,7 @@ export const mcp = /*@__PURE__*/
  * @generated from extension: bones.v1.CallShape call_shape = 5102362;
  */
 export const call_shape = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 16);
+  extDesc(file_bones_v1_annotations, 17);
 
 /**
  * The single-item method of the same service this RPC batches. Absent means
@@ -1559,7 +1625,7 @@ export const call_shape = /*@__PURE__*/
  * @generated from extension: string batch_of = 5102367;
  */
 export const batch_of = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 17);
+  extDesc(file_bones_v1_annotations, 18);
 
 /**
  * Declares this RPC an action of the product's automation surface. Absent
@@ -1568,7 +1634,7 @@ export const batch_of = /*@__PURE__*/
  * @generated from extension: bones.v1.AutomationAction automation_action = 5102364;
  */
 export const automation_action = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 18);
+  extDesc(file_bones_v1_annotations, 19);
 
 /**
  * The unary List RPC of the same service whose request this server stream
@@ -1578,7 +1644,7 @@ export const automation_action = /*@__PURE__*/
  * @generated from extension: string list_stream_of = 5102371;
  */
 export const list_stream_of = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 19);
+  extDesc(file_bones_v1_annotations, 20);
 
 /**
  * The request carries the caller's top-level `string idempotency_key` and
@@ -1590,7 +1656,7 @@ export const list_stream_of = /*@__PURE__*/
  * @generated from extension: bool idempotency_key = 5102375;
  */
 export const idempotency_key = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 20);
+  extDesc(file_bones_v1_annotations, 21);
 
 /**
  * Marks an RPC whose authorization kind is AUTHZ_KIND_PUBLIC (no
@@ -1601,7 +1667,7 @@ export const idempotency_key = /*@__PURE__*/
  * @generated from extension: bool docs_public = 5102382;
  */
 export const docs_public = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 21);
+  extDesc(file_bones_v1_annotations, 22);
 
 /**
  * Declares this message a managed resource. See file header.
@@ -1609,7 +1675,7 @@ export const docs_public = /*@__PURE__*/
  * @generated from extension: bones.v1.ResourceOption resource = 5102361;
  */
 export const resource = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 22);
+  extDesc(file_bones_v1_annotations, 23);
 
 /**
  * Declares this domain-event message a trigger of the product's automation
@@ -1618,7 +1684,7 @@ export const resource = /*@__PURE__*/
  * @generated from extension: bones.v1.AutomationTrigger automation_trigger = 5102363;
  */
 export const automation_trigger = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 23);
+  extDesc(file_bones_v1_annotations, 24);
 
 /**
  * The fully-qualified name of the message this message is instantiated
@@ -1628,7 +1694,7 @@ export const automation_trigger = /*@__PURE__*/
  * @generated from extension: string instance_of = 5102369;
  */
 export const instance_of = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 24);
+  extDesc(file_bones_v1_annotations, 25);
 
 /**
  * The attribute dimension this field carries, naming one declared in the
@@ -1637,7 +1703,7 @@ export const instance_of = /*@__PURE__*/
  * @generated from extension: string attr = 5102360;
  */
 export const attr = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 25);
+  extDesc(file_bones_v1_annotations, 26);
 
 /**
  * How sensitive this field's data is. Absent reads as
@@ -1646,7 +1712,7 @@ export const attr = /*@__PURE__*/
  * @generated from extension: bones.v1.DataClassification classification = 5102365;
  */
 export const classification = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 26);
+  extDesc(file_bones_v1_annotations, 27);
 
 /**
  * What this field denotes, as one term of the curated vocabulary (schema.org
@@ -1656,7 +1722,7 @@ export const classification = /*@__PURE__*/
  * @generated from extension: string meaning = 5102368;
  */
 export const meaning = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 27);
+  extDesc(file_bones_v1_annotations, 28);
 
 /**
  * The fully-qualified field (`<package>.<Message>.<field>`) on the
@@ -1667,7 +1733,7 @@ export const meaning = /*@__PURE__*/
  * @generated from extension: string defaulted_from = 5102370;
  */
 export const defaulted_from = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 28);
+  extDesc(file_bones_v1_annotations, 29);
 
 /**
  * F1: The sibling string field holding the definition id that types this
@@ -1676,7 +1742,7 @@ export const defaulted_from = /*@__PURE__*/
  * @generated from extension: string typed_by = 5102372;
  */
 export const typed_by = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 29);
+  extDesc(file_bones_v1_annotations, 30);
 
 /**
  * The single child write of the same service that each child in this
@@ -1686,7 +1752,7 @@ export const typed_by = /*@__PURE__*/
  * @generated from extension: string nested_write_of = 5102373;
  */
 export const nested_write_of = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 30);
+  extDesc(file_bones_v1_annotations, 31);
 
 /**
  * The format this string field's value takes. Absent reads as
@@ -1696,7 +1762,7 @@ export const nested_write_of = /*@__PURE__*/
  * @generated from extension: bones.v1.ValueFormat format = 5102377;
  */
 export const format = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 31);
+  extDesc(file_bones_v1_annotations, 32);
 
 /**
  * What this string field's value refers to. Absent means the field refers
@@ -1705,7 +1771,7 @@ export const format = /*@__PURE__*/
  * @generated from extension: bones.v1.FieldReference references = 5102378;
  */
 export const references = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 32);
+  extDesc(file_bones_v1_annotations, 33);
 
 /**
  * The request-guard factory a guard package exports for this case of a
@@ -1716,7 +1782,7 @@ export const references = /*@__PURE__*/
  * @generated from extension: string guard_factory = 5102383;
  */
 export const guard_factory = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 33);
+  extDesc(file_bones_v1_annotations, 34);
 
 /**
  * This request field names the resource a consumer permission is resolved
@@ -1726,7 +1792,7 @@ export const guard_factory = /*@__PURE__*/
  * @generated from extension: bool permission_key = 5102385;
  */
 export const permission_key = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 34);
+  extDesc(file_bones_v1_annotations, 35);
 
 /**
  * A `debug_redact` field also marked with this is left out of printed output
@@ -1737,7 +1803,7 @@ export const permission_key = /*@__PURE__*/
  * @generated from extension: bool omit_from_print = 5102387;
  */
 export const omit_from_print = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 35);
+  extDesc(file_bones_v1_annotations, 36);
 
 /**
  * This string field is user-facing text to translate. On a repeated field it
@@ -1746,7 +1812,7 @@ export const omit_from_print = /*@__PURE__*/
  * @generated from extension: bool translatable = 5102388;
  */
 export const translatable = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 36);
+  extDesc(file_bones_v1_annotations, 37);
 
 /**
  * What an agent acting under a person's delegation may receive of this
@@ -1756,7 +1822,7 @@ export const translatable = /*@__PURE__*/
  * @generated from extension: bones.v1.AgentDisclosure agent_disclosure = 5102390;
  */
 export const agent_disclosure = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 37);
+  extDesc(file_bones_v1_annotations, 38);
 
 /**
  * This enum value is output-only: the service reports it, but no request
@@ -1768,7 +1834,7 @@ export const agent_disclosure = /*@__PURE__*/
  * @generated from extension: bool output_only = 5102379;
  */
 export const output_only = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 38);
+  extDesc(file_bones_v1_annotations, 39);
 
 /**
  * The typed arguments of this error code's message, in the order the code's
@@ -1783,5 +1849,5 @@ export const output_only = /*@__PURE__*/
  * @generated from extension: repeated bones.v1.ErrorArgDeclaration error_args = 5102380;
  */
 export const error_args = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 39);
+  extDesc(file_bones_v1_annotations, 40);
 

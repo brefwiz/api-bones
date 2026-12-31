@@ -352,6 +352,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.translatable         | 5102388 |
       | bones.v1.agent_disclosure     | 5102390 |
       | bones.v1.subject_check        | 5102391 |
+      | bones.v1.relay_only_capabilities | 5102392 |
 
   Scenario: Default roles are shipped vocabulary a product declares on a service
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
