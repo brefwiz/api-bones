@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-31
+
+### Fixed
+
+- *(testkit)* a forgotten host answers the peers ask with a refused set
+
 ## [0.35.1] - 2026-12-31
 
 ### Fixed
