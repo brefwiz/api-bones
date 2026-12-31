@@ -477,6 +477,10 @@ function argOf(arg: Pkg.BonesError["args"][string]): ErrorArg["value"] {
   return { case: "timestamp", value: wkt.timestampFromDate(arg) };
 }
 
+function argsOf(args: Pkg.BonesError["args"]): Record<string, { value: ErrorArg["value"] }> {
+  return Object.fromEntries(Object.entries(args).map(([name, arg]) => [name, { value: argOf(arg) }]));
+}
+
 /** The `CallError` of a public error, re-encoded from its public fields alone. */
 function callError(error: Pkg.BonesError): CallError {
   return create(CallErrorSchema, {
@@ -485,7 +489,8 @@ function callError(error: Pkg.BonesError): CallError {
     platform: error.platform,
     connectCode: error.connectCode,
     message: error.message,
-    args: Object.fromEntries(Object.entries(error.args).map(([name, arg]) => [name, { value: argOf(arg) }])),
+    args: argsOf(error.args),
+    violations: error.violations.map(({ field, message, rule, args }) => ({ field, message, rule, args: argsOf(args) })),
     ...(raised(error, "PageError")
       ? { page: create(PageFailureSchema, { kind: PAGE_KINDS[error.kind], deliveredPages: error.deliveredPages, deliveredItems: BigInt(error.deliveredItems) }) }
       : {}),
@@ -1177,7 +1182,7 @@ class Lane {
       }
       case "api_bones__SqlSession__query_sql": {
         const a = fromBinary(W.contractSdkV1.QuerySqlArgsSchema, c.args);
-        return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).querySql(a.sql, a.params ?? {}, a.withinMs, { signal })));
+        return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).querySql(a.sql, a.params!, a.withinMs, { signal })));
       }
       case "api_bones__SqlSession__end_sql": {
         return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).endSql({ signal })));
