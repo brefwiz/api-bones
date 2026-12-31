@@ -760,11 +760,11 @@ fn call_values(export: &Export, params: &[Slot]) -> String {
                 ));
                 continue;
             }
-            // An unset message field is `undefined`, which a required
-            // parameter does not take: it is the default message, as the
-            // Kotlin lane reads it.
+            // An unset message field goes on as `undefined`: the wrapper leaves
+            // the field out of its request, where a default message in its
+            // place would answer a request the caller never made.
             Slot::Message(name) => {
-                values.push(format!("a.{name} ?? {{}}"));
+                values.push(format!("a.{name}!"));
                 continue;
             }
             Slot::Data(name, optional) => (name, optional),
@@ -993,6 +993,21 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_is_reported_with_the_violations_the_public_error_holds() {
+        let encoder = TEMPLATE
+            .split("function callError(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("callError");
+        assert!(
+            encoder.contains(
+                "violations: error.violations.map(({ field, message, rule, args }) => ({ field, message, rule, args: argsOf(args) })),"
+            ),
+            "{encoder}"
+        );
+    }
+
+    #[test]
     fn a_session_credential_is_an_object_that_answers_its_peers() {
         let session = TEMPLATE
             .split("async function sessionOf(")
@@ -1158,13 +1173,13 @@ mod tests {
     }
 
     #[test]
-    fn a_required_message_parameter_left_unset_is_the_default_message() {
+    fn a_required_message_parameter_left_unset_stays_unset() {
         let nest = with_params(
             export_of("nest", &[], message("Nested"), Return::Unit),
             vec![param_of("other"), param_of("more")],
         );
         let arm = arm(&nest);
-        assert!(arm.contains(".nest(a.other ?? {}, a.more);"), "{arm}");
+        assert!(arm.contains(".nest(a.other!, a.more);"), "{arm}");
     }
 
     #[test]

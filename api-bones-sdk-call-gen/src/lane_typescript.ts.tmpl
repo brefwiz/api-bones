@@ -407,6 +407,10 @@ function argOf(arg: Pkg.BonesError["args"][string]): ErrorArg["value"] {
   return { case: "timestamp", value: wkt.timestampFromDate(arg) };
 }
 
+function argsOf(args: Pkg.BonesError["args"]): Record<string, { value: ErrorArg["value"] }> {
+  return Object.fromEntries(Object.entries(args).map(([name, arg]) => [name, { value: argOf(arg) }]));
+}
+
 /** The `CallError` of a public error, re-encoded from its public fields alone. */
 function callError(error: Pkg.BonesError): CallError {
   return create(CallErrorSchema, {
@@ -415,7 +419,8 @@ function callError(error: Pkg.BonesError): CallError {
     platform: error.platform,
     connectCode: error.connectCode,
     message: error.message,
-    args: Object.fromEntries(Object.entries(error.args).map(([name, arg]) => [name, { value: argOf(arg) }])),
+    args: argsOf(error.args),
+    violations: error.violations.map(({ field, message, rule, args }) => ({ field, message, rule, args: argsOf(args) })),
     ...(@IS_PAGE_ERROR@
       ? { page: create(PageFailureSchema, { kind: PAGE_KINDS[error.kind], deliveredPages: error.deliveredPages, deliveredItems: BigInt(error.deliveredItems) }) }
       : {}),
