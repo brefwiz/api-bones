@@ -33,7 +33,9 @@ use api_bones_sdk_call_fixture::paging::{
     Numbered, NumbersBody, header, numbered, numbers_body, optional_header, paged_index,
     parts_response, unchanged, widget, widget_response,
 };
-use api_bones_test_service_l2::{ApiBonesSdk, Number, Tick, Widget as L2Widget, WidgetPart};
+use api_bones_test_service_l2::{
+    ApiBonesSdk, Number, Tick, Widget as L2Widget, WidgetPart, WidgetsClientProxy,
+};
 use brefwiz_cucumber_steps::WarmupPool;
 use connectrpc::{
     ConnectError, Encodable, ErrorCode, ErrorDetail, RequestContext, Response, Router,
@@ -1222,18 +1224,18 @@ async fn when_read_through_session(world: &mut SdkCallWorld) {
 
 #[when(expr = "the caller gets the widget {string} through the SDK")]
 async fn when_get(world: &mut SdkCallWorld, id: String) {
-    match widgets_client(world) {
-        Ok(client) => get_widget_through(world, &client, id).await,
-        Err(error) => world.refusal = Some(error),
+    if let Some(alone) = &world.widgets_alone {
+        let client = alone.client.clone();
+        return get_widget_through(world, &client, id).await;
     }
-}
-
-/// The widgets client the caller reads with: the one opened alone, else one
-/// of the lane's server.
-fn widgets_client(world: &SdkCallWorld) -> Result<api_bones_test_service_l2::WidgetsClient, Error> {
-    match &world.widgets_alone {
-        Some(alone) => Ok(alone.client.clone()),
-        None => api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world)),
+    // Through the lane proxy: with no lane it is the real client, with one the
+    // lane's wrapper answers.
+    match WidgetsClientProxy::new(&base_url(world), call_env(world)) {
+        Ok(client) => {
+            let outcome = in_caller_trace(world, client.get_widget(id)).await;
+            keep_widget(world, outcome);
+        }
+        Err(error) => world.refusal = Some(error),
     }
 }
 
@@ -1381,6 +1383,11 @@ async fn get_widget_through(
     id: String,
 ) {
     let outcome = in_caller_trace(world, client.get_widget(id)).await;
+    keep_widget(world, outcome);
+}
+
+/// Keeps the widget of a call, or its refusal.
+fn keep_widget(world: &mut SdkCallWorld, outcome: Result<L2Widget, Error>) {
     match outcome {
         Ok(widget) => world.widget = Some(widget),
         Err(error) => world.refusal = Some(error),

@@ -33,7 +33,34 @@ Given(
   },
 );
 
+Given(
+  "the widgets server refuses the widget {string} as over a limit, also naming {string} of {string} with {int} missing units",
+  async function (this: SdkCallWorld, id: string, code: string, emitter: string, missingUnits: number) {
+    const limit = { productCode: "scheduling", item: "seats", used: 5, allowed: 5, retryAfterSeconds: 1 };
+    await this.provider.configure({ widgets: { [id]: id }, refusedWidgets: { [id]: { code: "PLAN_LIMIT_REACHED", limit, further: { code, emitter, missingUnits } } } });
+  },
+);
+
 const bonesErrorOf = (world: SdkCallWorld): BonesError => refusalOf(world) as unknown as BonesError;
+
+/** The `position`th `ErrorInfo` of the refusal, each argument as its value alone. */
+function infoOf(world: SdkCallWorld, position: number) {
+  const info = bonesErrorOf(world).call.infos[position - 1];
+  assert.ok(info, `no error info ${position} on ${String(world.refusal)}`);
+  return { code: info.code, emitter: info.emitter, args: Object.fromEntries(Object.entries(info.args).map(([name, arg]) => [name, arg.value.value])) };
+}
+
+Then("the refusal carries {int} error infos", function (this: SdkCallWorld, count: number) {
+  assert.equal(bonesErrorOf(this).call.infos.length, count, `refused with ${String(this.refusal)}`);
+});
+
+Then("error info {int} of the refusal is {string} of no emitter with no argument", function (this: SdkCallWorld, position: number, code: string) {
+  assert.deepEqual(infoOf(this, position), { code, emitter: "", args: {} });
+});
+
+Then("error info {int} of the refusal is {string} of {string} with {int} as {string}", function (this: SdkCallWorld, position: number, code: string, emitter: string, value: number, name: string) {
+  assert.deepEqual(infoOf(this, position), { code, emitter, args: { [name]: BigInt(value) } });
+});
 
 Then("the refusal names no plan requirement and no wait", function (this: SdkCallWorld) {
   const error = bonesErrorOf(this);

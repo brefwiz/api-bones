@@ -26,3 +26,13 @@ Feature: A plan refusal is not retryable and says what the plan is short of
     And the refusal may not be retried
     And the refusal names no plan requirement and no wait
     And the server saw 1 request(s)
+
+  @state:error
+  Scenario: Every error info of a refusal is read in order
+    Given the widgets server refuses the widget "w1" as over a limit, also naming "SHORT" of "api-bones-test-service" with 3 missing units
+    When the caller gets the widget "w1" from the widgets client
+    Then the call is refused with the code "PLAN_LIMIT_REACHED"
+    And the refusal carries 2 error infos
+    And error info 1 of the refusal is "PLAN_LIMIT_REACHED" of no emitter with no argument
+    And error info 2 of the refusal is "SHORT" of "api-bones-test-service" with 3 as "missing_units"
+    And the server saw 1 request(s)

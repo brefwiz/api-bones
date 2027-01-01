@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `../features/sdk_plan_refusal.feature` through the literal Rust steps.
+//! With `SDK_LANE=typescript` the TypeScript wrapper refuses.
 
+#[path = "support/surface.rs"]
+mod surface;
 #[path = "world.rs"]
 mod world;
-
-use brefwiz_cucumber_steps::TwoPass;
 
 #[tokio::main]
 async fn main() {
@@ -12,12 +13,5 @@ async fn main() {
         env!("CARGO_MANIFEST_DIR"),
         "/../features/sdk_plan_refusal.feature"
     );
-    world::fill_rigs();
-    TwoPass {
-        skip_tags: vec![],
-        isolated_tag: "isolated".into(),
-        parallel: 1,
-    }
-    .run::<world::SdkCallWorld>(features)
-    .await;
+    surface::run("sdk-plan-refusal", features).await;
 }
