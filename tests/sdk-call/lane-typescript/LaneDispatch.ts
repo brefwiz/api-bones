@@ -57,6 +57,7 @@ import {
 import type { CallError } from "./pb/bones/sdk/v1/boundary_pb.js";
 import type { ErrorArg } from "./pb/bones/v1/errors_pb.js";
 import { Total_Kind } from "./pb/bones/v1/pagination_pb.js";
+import { PlanRequirementSchema } from "./pb/bones/v1/plan_requirement_pb.js";
 import {
   ChildFrameSchema,
   ChunkImportsSchema,
@@ -481,8 +482,12 @@ function argsOf(args: Pkg.BonesError["args"]): Record<string, { value: ErrorArg[
   return Object.fromEntries(Object.entries(args).map(([name, arg]) => [name, { value: argOf(arg) }]));
 }
 
-/** The `CallError` of a public error, re-encoded from its public fields alone. */
+/** The `CallError` of a public error: re-encoded from its public fields, with the refusal's details as its `call` holds them. */
 function callError(error: Pkg.BonesError): CallError {
+  // A requirement that could not be read is absent from `call`; it is stated as
+  // an empty one, as the runtime's `callErrorOf` states it, so no wait cures it.
+  const waitable = error.connectCode === "unavailable" || error.connectCode === "resource_exhausted";
+  const planRequirement = error.call.planRequirement ?? (waitable && !error.retryable ? create(PlanRequirementSchema) : undefined);
   return create(CallErrorSchema, {
     code: error.code,
     emitter: error.emitter,
@@ -491,6 +496,8 @@ function callError(error: Pkg.BonesError): CallError {
     message: error.message,
     args: argsOf(error.args),
     violations: error.violations.map(({ field, message, rule, args }) => ({ field, message, rule, args: argsOf(args) })),
+    infos: error.call.infos,
+    ...(planRequirement === undefined ? {} : { planRequirement }),
     ...(raised(error, "PageError")
       ? { page: create(PageFailureSchema, { kind: PAGE_KINDS[error.kind], deliveredPages: error.deliveredPages, deliveredItems: BigInt(error.deliveredItems) }) }
       : {}),

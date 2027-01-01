@@ -1008,6 +1008,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_is_reported_with_the_infos_and_plan_requirement_of_its_call() {
+        let encoder = TEMPLATE
+            .split("function callError(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("callError");
+        assert!(
+            encoder.contains("\n    infos: error.call.infos,\n"),
+            "{encoder}"
+        );
+        assert!(
+            encoder.contains(
+                "error.call.planRequirement ?? (waitable && !error.retryable ? create(PlanRequirementSchema) : undefined);"
+            ),
+            "{encoder}"
+        );
+        assert!(
+            encoder.contains("...(planRequirement === undefined ? {} : { planRequirement }),"),
+            "{encoder}"
+        );
+    }
+
+    #[test]
     fn a_session_credential_is_an_object_that_answers_its_peers() {
         let session = TEMPLATE
             .split("async function sessionOf(")

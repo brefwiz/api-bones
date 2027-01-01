@@ -592,6 +592,10 @@ When("the caller gets the widget {string} through the SDK", { timeout: 60_000 },
   await getWidget(this, id);
 });
 
+When("the caller gets the widget {string} from the widgets client", { timeout: 60_000 }, async function (this: SdkCallWorld, id: string) {
+  await getWidget(this, id);
+});
+
 Given("the caller has got the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
   await getWidget(this, id);
 });

@@ -48,6 +48,8 @@ export interface WidgetRefusal {
   violations?: WidgetViolation[];
   /** The reached limit of `PLAN_LIMIT_REACHED`, and the whole seconds its `retry-after` names. */
   limit?: { productCode: string; item: string; used: number; allowed: number; retryAfterSeconds: number; kind?: number };
+  /** A second `ErrorInfo` of `PLAN_LIMIT_REACHED`, after the requirement. */
+  further?: { code: string; emitter: string; missingUnits: number };
 }
 
 /**

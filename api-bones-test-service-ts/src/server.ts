@@ -88,6 +88,11 @@ function planRefusal(refusal: WidgetRefusal): ConnectError {
   const error = new ConnectError("the widget is refused", Code.ResourceExhausted, { "retry-after": String(retryAfterSeconds) });
   error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: "" }) });
   error.details.push({ type: desc.typeName, value: toBinary(desc, requirement) });
+  if (refusal.further !== undefined) {
+    const { code, emitter, missingUnits } = refusal.further;
+    const args = new Map<string, ErrorArg>([["missing_units", { kind: "int64", value: BigInt(missingUnits) }]]);
+    error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code, emitter, args }) });
+  }
   return error;
 }
 
