@@ -83,6 +83,12 @@ impl DelegationTemplatesWorld {
                 quoted(namespace)
             )
         });
+        let relay_only = self.relay_only.iter().map(|capability| {
+            format!(
+                "  option (bones.v1.relay_only_capabilities) = {};",
+                quoted(capability)
+            )
+        });
         let default_roles = self.default_roles.iter().map(|(name, label, groups)| {
             let groups: Vec<String> = groups.split(',').map(quoted).collect();
             let translations: String = self
@@ -109,8 +115,14 @@ impl DelegationTemplatesWorld {
             };
             let includes = listed("includes", &self.default_role_includes);
             let consumed = listed("consumed_groups", &self.default_role_consumed_groups);
+            let audience: String = self
+                .default_role_audiences
+                .iter()
+                .filter(|(role, _)| role == name)
+                .map(|(_, audience)| format!(" audience: {audience}"))
+                .collect();
             format!(
-                "  option (bones.v1.default_roles) = {{ name: {} label: {{ text: {}{translations} }} groups: [{}]{includes}{consumed} }};",
+                "  option (bones.v1.default_roles) = {{ name: {} label: {{ text: {}{translations} }} groups: [{}]{includes}{consumed}{audience} }};",
                 quoted(name),
                 quoted(label),
                 groups.join(", ")
@@ -129,6 +141,7 @@ impl DelegationTemplatesWorld {
             .chain(approvals)
             .chain(namespaces)
             .chain(default_roles)
+            .chain(relay_only)
             .chain(dimensions)
             .chain(template_options(&self.templates))
             .collect();
@@ -642,6 +655,11 @@ fn given_approval_capability(
     world.approvals.push((capability, label));
 }
 
+#[given(expr = "the provider marks the capability {string} as relay-only")]
+fn given_relay_only_capability(world: &mut DelegationTemplatesWorld, capability: String) {
+    world.relay_only.push(capability);
+}
+
 #[given(expr = "the provider answers for the invitation reference namespace {string}")]
 fn given_invitation_namespace(world: &mut DelegationTemplatesWorld, namespace: String) {
     world.invitation_namespaces.push(namespace);
@@ -683,6 +701,43 @@ fn given_default_role_consumed_groups(
     groups: String,
 ) {
     world.default_role_consumed_groups.push((name, groups));
+}
+
+#[given(expr = "the default role {string} declares the audience {word}")]
+fn given_default_role_audience(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    audience: String,
+) {
+    world.default_role_audiences.push((name, audience));
+}
+
+#[then(expr = "the default role {string} reads back the audience {word} with the number {int}")]
+fn then_default_role_audience(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    audience: String,
+    number: i32,
+) {
+    let role = world.default_role(&name);
+    let read = field(&role, "audience")
+        .as_enum_number()
+        .expect("an enum field");
+    assert_eq!(read, number);
+    let Some(Kind::Enum(descriptor)) = role
+        .descriptor()
+        .get_field_by_name("audience")
+        .map(|declared| declared.kind())
+    else {
+        panic!("audience is not an enum field");
+    };
+    assert_eq!(
+        descriptor
+            .get_value(read)
+            .expect("a declared audience value")
+            .name(),
+        audience
+    );
 }
 
 #[then(expr = "the default role {string} reads back including {string} and consuming {string}")]
@@ -817,25 +872,36 @@ fn then_invitation_namespaces(world: &mut DelegationTemplatesWorld, expected: St
 
 #[then(expr = "the provided capabilities read back exactly {string}")]
 fn then_provided_capabilities(world: &mut DelegationTemplatesWorld, expected: String) {
+    let provided = service_strings(world, "bones.v1.provided_capabilities");
+    assert_eq!(provided.join(", "), expected);
+}
+
+#[then(expr = "the relay-only capabilities read back exactly {string}")]
+fn then_relay_only_capabilities(world: &mut DelegationTemplatesWorld, expected: String) {
+    let relay_only = service_strings(world, "bones.v1.relay_only_capabilities");
+    assert_eq!(relay_only.join(", "), expected);
+}
+
+/// The values of the repeated string service option `name`.
+fn service_strings(world: &DelegationTemplatesWorld, name: &str) -> Vec<String> {
     let pool = world
         .pool
         .as_ref()
         .expect("the provider contract was not compiled");
     let extension = pool
-        .get_extension_by_name("bones.v1.provided_capabilities")
+        .get_extension_by_name(name)
         .expect("the extension is declared");
     let options = pool
         .get_service_by_name(SERVICE)
         .expect("the service is declared")
         .options();
     let value = options.get_extension(&extension);
-    let provided: Vec<String> = value
+    value
         .as_list()
         .expect("a repeated option")
         .iter()
         .map(|capability| capability.as_str().expect("a string").to_owned())
-        .collect();
-    assert_eq!(provided.join(", "), expected);
+        .collect()
 }
 
 #[then(expr = "the capability audience reads back {word} with the number {int}")]

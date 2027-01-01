@@ -537,6 +537,38 @@ Feature: Delegation templates a provider ships
     And the delegation templates are accepted
 
   @state:happy
+  Scenario Outline: A default role reads back the platform roles it asks to be included in
+    Given the provider asks for the default role "billing:front-desk" labelled "Front desk" over the groups "billing.orders"
+    And the default role "billing:front-desk" declares the audience <audience>
+    When the provider contract is validated
+    Then the default role "billing:front-desk" reads back the audience <audience> with the number <number>
+    And the delegation templates are accepted
+
+    Examples:
+      | audience                     | number |
+      | CAPABILITY_AUDIENCE_MEMBERS  | 2      |
+      | CAPABILITY_AUDIENCE_EVERYONE | 3      |
+
+  @state:happy
+  Scenario: A default role that declares no audience is the administrator's alone
+    Given the provider asks for the default role "billing:front-desk" labelled "Front desk" over the groups "billing.orders"
+    When the provider contract is validated
+    Then the delegation templates are accepted
+    And the default role "billing:front-desk" reads back the audience CAPABILITY_AUDIENCE_UNSPECIFIED with the number 0
+
+  @state:happy
+  Scenario: A default role holds a relay-only group
+    Given the provider marks the capability "planning" as relay-only
+    And the provider asks for the default role "planning:member" labelled "Member" over the groups "planning"
+    And the default role "planning:member" declares the audience CAPABILITY_AUDIENCE_MEMBERS
+    When the provider contract is validated
+    Then the delegation templates are accepted
+    And the relay-only capabilities read back exactly "planning"
+    And the service option "bones.v1.relay_only_capabilities" is declared with the number 5102392
+    And the default role "planning:member" reads back the audience CAPABILITY_AUDIENCE_MEMBERS with the number 2
+    And the default roles read back exactly "planning:member=Member:planning"
+
+  @state:happy
   Scenario: A provider that declares no default role asks for none
     When the provider contract is validated
     Then the default roles read back exactly ""

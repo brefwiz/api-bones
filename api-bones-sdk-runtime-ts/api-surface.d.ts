@@ -1344,6 +1344,14 @@ export type DefaultRole = Message<"bones.v1.DefaultRole"> & {
      * @generated from field: repeated string consumed_groups = 5;
      */
     consumedGroups: string[];
+    /**
+     * The platform roles that include this role beside `admin`: MEMBERS adds
+     * `member`, EVERYONE adds `member` and `viewer`. Unset or UNSPECIFIED means
+     * `admin` alone. No other value is admitted. See file header.
+     *
+     * @generated from field: bones.v1.CapabilityAudience audience = 6;
+     */
+    audience: CapabilityAudience;
 };
 /**
  * Describes the message bones.v1.DefaultRole.
@@ -2607,6 +2615,13 @@ export declare const enforced_permissions: GenExtension<ServiceOptions, Enforced
  * @generated from extension: repeated bones.v1.DefaultRole default_roles = 5102386;
  */
 export declare const default_roles: GenExtension<ServiceOptions, DefaultRole[]>;
+/**
+ * Provided capabilities that confer their scopes only over a consuming
+ * product's relay. See file header.
+ *
+ * @generated from extension: repeated string relay_only_capabilities = 5102392;
+ */
+export declare const relay_only_capabilities: GenExtension<ServiceOptions, string[]>;
 /**
  * Declared error variants for this RPC. Variant names are
  * ALL_CAPS_SNAKE and must match a value in the service's

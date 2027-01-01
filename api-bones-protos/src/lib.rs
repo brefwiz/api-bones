@@ -422,6 +422,7 @@ mod tests {
             "repeated string invitation_reference_namespaces = 5102381;",
             "repeated EnforcedPermission enforced_permissions = 5102384;",
             "repeated DefaultRole default_roles = 5102386;",
+            "repeated string relay_only_capabilities = 5102392;",
             "string consumer_permission = 4;",
             "repeated string admits = 5;",
             "bool owner_relayed_person = 6;",
@@ -503,6 +504,83 @@ mod tests {
             ["string capability = 1;", "Label label = 2;"],
             "ApprovalCapability is exactly {{capability, label}}"
         );
+    }
+
+    /// A default role states which platform roles include it in its sixth
+    /// field; a drifted number or type changes wire meaning.
+    #[test]
+    fn annotations_proto_declares_the_default_role_fields() {
+        let body = std::str::from_utf8(ANNOTATIONS_PROTO).expect("utf8");
+        let msg = body
+            .split("message DefaultRole {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("DefaultRole message");
+        let fields: Vec<&str> = msg
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("//"))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "string name = 1;",
+                "Label label = 2;",
+                "repeated string groups = 3;",
+                "repeated string includes = 4;",
+                "repeated string consumed_groups = 5;",
+                "CapabilityAudience audience = 6;",
+            ],
+            "DefaultRole field set drifted"
+        );
+    }
+
+    /// A contract with default roles declares no capability audience, so the
+    /// relay-only property of a group has its own option; it grants nothing.
+    #[test]
+    fn annotations_proto_states_the_relay_only_capability_rules() {
+        let body = std::str::from_utf8(ANNOTATIONS_PROTO).expect("utf8");
+        let header = body
+            .split("// `bones.v1.relay_only_capabilities` marks a capability")
+            .nth(1)
+            .and_then(|rest| rest.split("// `bones.v1.default_roles` declares").next())
+            .expect("relay_only_capabilities header");
+        for rule in [
+            "The option grants the capability to nobody",
+            "it is not a capability the contract provides",
+            "it is listed twice",
+        ] {
+            assert!(header.contains(rule), "header missing rule `{rule}`");
+        }
+    }
+
+    /// The audiences a default role admits, the capability audiences refused
+    /// beside default roles and the groups an audience may not reach are stated
+    /// rules.
+    #[test]
+    fn annotations_proto_states_the_default_role_audience_rules() {
+        let body = std::str::from_utf8(ANNOTATIONS_PROTO).expect("utf8");
+        let header = body
+            .split("// `bones.v1.default_roles` declares the roles")
+            .nth(1)
+            .and_then(|rest| rest.split("// `bones.v1.attributes` declares").next())
+            .expect("default_roles header");
+        for rule in [
+            "unset, or CAPABILITY_AUDIENCE_UNSPECIFIED -> admin\n",
+            "CAPABILITY_AUDIENCE_MEMBERS               -> admin, member\n",
+            "CAPABILITY_AUDIENCE_EVERYONE              -> admin, member, viewer\n",
+            "CAPABILITY_AUDIENCE_MEMBERS_RELAYED included;",
+            "counting the\n//       includes roles declare and not the one an audience adds;",
+            "D12: a role's `audience` is other than CAPABILITY_AUDIENCE_UNSPECIFIED,\n\
+             //       CAPABILITY_AUDIENCE_MEMBERS or CAPABILITY_AUDIENCE_EVERYONE;",
+            "D13: a role whose `audience` is CAPABILITY_AUDIENCE_MEMBERS or\n\
+             //       CAPABILITY_AUDIENCE_EVERYONE holds, through `groups`, an include or a\n\
+             //       consumed group, a CAPABILITY_AUDIENCE_PURCHASERS group, a\n\
+             //       CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS group or a group\n\
+             //       conferring a service-only `svc:` scope.",
+        ] {
+            assert!(header.contains(rule), "header missing rule `{rule}`");
+        }
     }
 
     /// The refusal rules are stated in the file header for the compiler and
