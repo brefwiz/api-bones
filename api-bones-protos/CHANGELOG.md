@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.15] - 2027-01-01
+
+### Added
+
+- *(annotations)* give DefaultRole an audience and mark relay-only groups
+
 ## [0.16.14] - 2026-12-30
 
 ### Added
