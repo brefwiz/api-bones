@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [57.5.3] - 2027-01-01
+
+### Fixed
+
+- *(sdk-call-gen)* forward error infos and plan requirement from the TypeScript lane
+
 ## [57.5.2] - 2026-12-31
 
 ### Fixed
