@@ -400,4 +400,8 @@ message HostAnswer {
     // A `bones.sdk.v1.CredentialPeers`.
     bytes credential_peers = 12;
   }
+  // Set on a `credential` answer: the `bones.sdk.v1.CredentialPeers` the
+  // credential source declares once it has answered. The child answers the
+  // peers asks that follow from it, without a call of its own.
+  optional bytes declared_peers = 13;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { create, toBinary, type MessageInitShape } from "@bufbuild/protobuf";
+import { context } from "@opentelemetry/api";
 import { CredentialAnswerSchema, CredentialSchema, type Credential as CredentialMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
 import { callErrorOf } from "./call-error.js";
 import { BonesError } from "./errors.js";
@@ -279,7 +280,9 @@ export function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: strin
     throw refused("a server trust calls with no certificate and no cookie: it is stated without a client identity and without a cookie jar");
   const common = {
     unauthenticated: (): void => session.onUnauthenticated?.(),
-    start: (bytes: Uint8Array): Uint8Array => sink.start(bytes),
+    // The core polls its futures in whatever async context scheduled its queue,
+    // so a span starts in the context this host was made in.
+    start: context.bind(context.active(), (bytes: Uint8Array): Uint8Array => sink.start(bytes)),
     end: (bytes: Uint8Array): void => sink.end(bytes),
     ...ioOf(session),
     cookieJar: session.cookieJar?.store ?? null,

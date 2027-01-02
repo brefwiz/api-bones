@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { ROOT_CONTEXT, context, createContextKey } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BonesError, JsSpanSink, RUNTIME_BOUNDARY, hostOf, installHostIoDefaults, mapCallError, pageOrigin, sourceRefusal, type Credential, type CredentialAsk, type KeyValueStore, type SdkSession } from "../src/index.js";
 import { CallErrorSchema, CredentialAnswerSchema, type CallError } from "../src/generated/bones/sdk/v1/boundary_pb.js";
@@ -23,6 +25,25 @@ describe("RUNTIME_BOUNDARY", () => {
 });
 
 describe("hostOf", () => {
+  it("starts a span in the context the host was made in, whoever polls the core", () => {
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+    try {
+      const owner = createContextKey("owner");
+      const seen: unknown[] = [];
+      const sink = new JsSpanSink();
+      vi.spyOn(sink, "start").mockImplementation(() => {
+        seen.push(context.active().getValue(owner));
+        return new Uint8Array();
+      });
+      const host = context.with(ROOT_CONTEXT.setValue(owner, "maker"), () => hostOf({ credential: "anonymous" }, sink));
+      host.start(new Uint8Array());
+      context.with(ROOT_CONTEXT.setValue(owner, "poller"), () => host.start(new Uint8Array()));
+      expect(seen).toEqual(["maker", "maker"]);
+    } finally {
+      context.disable();
+    }
+  });
+
   it("is anonymous without a credential when the session is", () => {
     const host = hostOf({ credential: "anonymous" }, new JsSpanSink());
     expect(host.anonymous).toBe(true);

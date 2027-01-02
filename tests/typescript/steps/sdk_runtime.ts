@@ -29,7 +29,7 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { FORMAT_LOCALES } from "@brefwiz/api-bones-i18n";
 import { After, Before, BeforeAll, Given, Then, When, World, type DataTable } from "@cucumber/cucumber";
-import { ROOT_CONTEXT, SpanStatusCode, context, createTraceState, propagation, trace } from "@opentelemetry/api";
+import { ROOT_CONTEXT, SpanStatusCode, context, createContextKey, createTraceState, propagation, trace } from "@opentelemetry/api";
 import type { Context, Span } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
@@ -143,6 +143,8 @@ interface RuntimeWorld extends World {
   formatError?: ReturnType<typeof makeErrorFormatter>;
   span?: Span;
   sink?: JsSpanSink;
+  startedUnder?: Map<string, unknown>;
+  commandHost?: SdkHost;
   traceparent?: string | undefined;
   activeContext?: Context;
   abort?: AbortSignal;
@@ -504,6 +506,44 @@ Given("spans are recorded by an OpenTelemetry tracer", function (this: RuntimeWo
 Given("spans are sampled out", function (this: RuntimeWorld) {
   const provider = new BasicTracerProvider({ sampler: new AlwaysOffSampler() });
   this.sink = new JsSpanSink(provider.getTracer("sdk-runtime-contract"));
+});
+
+/** The context value naming the command a host is made for, or a poll runs under. */
+const COMMAND = createContextKey("sdk-runtime-contract.command");
+
+Given("spans are recorded with the command each one starts under", function (this: RuntimeWorld) {
+  const startedUnder = new Map<string, unknown>();
+  const provider = new BasicTracerProvider({
+    spanProcessors: [
+      {
+        onStart: (span) => void startedUnder.set(span.spanContext().spanId, context.active().getValue(COMMAND)),
+        onEnd: () => {},
+        forceFlush: () => Promise.resolve(),
+        shutdown: () => Promise.resolve(),
+      },
+    ],
+  });
+  this.startedUnder = startedUnder;
+  this.sink = new JsSpanSink(provider.getTracer("sdk-runtime-contract"));
+});
+
+Given("a host is made under the command {string}", function (this: RuntimeWorld, command: string) {
+  const sink = this.sink;
+  assert.ok(sink !== undefined, "spans are not recorded");
+  lane.enter(ROOT_CONTEXT.setValue(COMMAND, command));
+  this.commandHost = hostOf({ credential: "anonymous" }, sink);
+});
+
+When("the core starts the client span {string} through that host under the command {string}", function (this: RuntimeWorld, name: string, command: string) {
+  assert.ok(this.commandHost !== undefined, "no host is made");
+  lane.enter(ROOT_CONTEXT.setValue(COMMAND, command));
+  const started = this.commandHost.start(startBytes(name));
+  const traceparent = traceparentOf(started);
+  this.traceparent = traceparent;
+});
+
+Then("the start answered a span that started under the command {string}", function (this: RuntimeWorld, command: string) {
+  assert.equal(this.startedUnder?.get(this.traceparent?.split("-")[2] ?? ""), command);
 });
 
 type SpanStartExtras = Pick<MessageInitShape<typeof SpanStartSchema>, "parent" | "tracestate" | "attributes">;

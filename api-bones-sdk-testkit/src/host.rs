@@ -87,6 +87,16 @@ impl LaneHost {
             .map_err(|error| FfiError::from(api_bones_sdk::Error::from(error)))
     }
 
+    /// The credential source's answer, and the peers it declares once it has
+    /// answered: the order the core reads them in.
+    pub(crate) fn credential_with_peers(
+        &self,
+        refresh: bool,
+    ) -> Result<(Vec<u8>, Vec<u8>), FfiError> {
+        let answer = self.credential(refresh)?;
+        Ok((answer, self.credential_peers()))
+    }
+
     /// The `bones.sdk.v1.CredentialPeers` bytes of what the credential source
     /// declares. A source that names no peers declares no set.
     pub(crate) fn credential_peers(&self) -> Vec<u8> {
@@ -509,6 +519,46 @@ mod tests {
         );
         assert_eq!(answered(Some(Arc::new(Naming(None)))), (false, Vec::new()));
         assert_eq!(answered(None), (false, Vec::new()));
+    }
+
+    /// A source whose set is replaced while it is held.
+    struct Repinned(Arc<Mutex<&'static str>>);
+
+    impl CredentialSource for Repinned {
+        fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
+            Box::pin(async { Ok(credential()) })
+        }
+
+        fn peers(&self) -> Option<BTreeSet<String>> {
+            Some(BTreeSet::from([self.0.lock().expect("lock").to_owned()]))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn each_credential_answer_carries_the_peers_declared_when_it_was_made() {
+        const FIRST: &str = "spiffe://example.test/svc/vault";
+        const NEXT: &str = "spiffe://example.test/svc/other";
+        let pinned = Arc::new(Mutex::new(FIRST));
+        let host = host_with(
+            HostParts {
+                credentials: Some(Arc::new(Repinned(Arc::clone(&pinned)))),
+                ..HostParts::default()
+            },
+            Some(Handle::current()),
+        );
+        tokio::task::spawn_blocking(move || {
+            let carried = || {
+                let (_, bytes) = host.credential_with_peers(false).expect("answers");
+                bpb::CredentialPeers::decode_from_slice(&bytes)
+                    .expect("peers")
+                    .spiffe_ids
+            };
+            assert_eq!(carried(), [FIRST]);
+            *pinned.lock().expect("lock") = NEXT;
+            assert_eq!(carried(), [NEXT]);
+        })
+        .await
+        .expect("joins");
     }
 
     struct Held;

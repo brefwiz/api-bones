@@ -32,6 +32,10 @@ Feature: The TypeScript SDK runtime revives errors and formats them
   field also marked `bones.v1.omit_from_print` is not printed at all. JSON writes
   a sealed answer's 64-bit integers as decimal strings.
 
+  The core polls its futures in whatever async context scheduled its queue, so a
+  host starts every span in the context it was made in, not in the context of
+  whoever polls the core.
+
   Scenario Outline: A corpus message formats in every platform locale
     Given the corpus pattern for locale "<locale>" is answered
     And an error "<code>" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '<args>'
@@ -447,6 +451,12 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     And a remote span with trace id "4bf92f3577b34da6a3ce929d0e0e4736" and span id "00f067aa0ba902b7" is active
     When the core starts the client span "example.Root"
     Then the started span is a new root outside the active trace
+
+  Scenario: A span starts under the command its host was made for, whoever polls the core
+    Given spans are recorded with the command each one starts under
+    And a host is made under the command "reload"
+    When the core starts the client span "example.List" through that host under the command "prefetch"
+    Then the start answered a span that started under the command "reload"
 
   Scenario: A span started with a parent joins the parent's trace
     Given spans are recorded by an OpenTelemetry tracer
