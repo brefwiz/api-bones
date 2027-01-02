@@ -300,7 +300,7 @@ class Bridge {
   readonly #worker: Worker;
   readonly #control: Int32Array;
   readonly #body: Uint8Array;
-  readonly #open = new Map<bigint, { resolve: (answer: Answer) => void; reject: (reason: unknown) => void }>();
+  readonly #open = new Map<bigint, { resolve: (answer: Answer) => void; reject: (reason: unknown) => void; declared: ((peers: Uint8Array) => void) | undefined }>();
   #calls = 0n;
 
   constructor(socketPath: string, onCommand: (command: Command) => void) {
@@ -329,6 +329,7 @@ class Bridge {
     const waiting = this.#open.get(answer.call);
     if (waiting === undefined) return;
     this.#open.delete(answer.call);
+    if (answer.declaredPeers !== undefined) waiting.declared?.(answer.declaredPeers);
     if (answer.answer.case === "error") waiting.reject(new Error(answer.answer.value.message));
     else waiting.resolve(answer.answer);
   }
@@ -347,9 +348,10 @@ class Bridge {
 
   /**
    * A host call answered by message: the main thread stays free. A late answer
-   * to an abandoned call is discarded by its call id.
+   * to an abandoned call is discarded by its call id. `declared` takes the
+   * peers an answer carries, before the ask resolves.
    */
-  ask(host: bigint, ask: Ask, signal?: AbortSignal): Promise<Answer> {
+  ask(host: bigint, ask: Ask, signal?: AbortSignal, declared?: (peers: Uint8Array) => void): Promise<Answer> {
     const call = ++this.#calls;
     return new Promise<Answer>((resolve, reject) => {
       const abandon = (): void => {
@@ -359,6 +361,7 @@ class Bridge {
       if (signal?.aborted === true) return abandon();
       signal?.addEventListener("abort", abandon, { once: true });
       this.#open.set(call, {
+        declared,
         resolve: (answer) => {
           signal?.removeEventListener("abort", abandon);
           resolve(answer);
@@ -429,8 +432,10 @@ class Ambient implements ContextManager {
   bind<T>(ctx: Context, target: T): T {
     if (typeof target !== "function") return target;
     const manager = this;
+    const host = hostScope.getStore();
     return function (this: unknown, ...args: unknown[]): unknown {
-      return manager.with(ctx, () => target.apply(this, args));
+      const run = (): unknown => manager.with(ctx, () => target.apply(this, args));
+      return host === undefined ? run() : hostScope.run(host, run);
     } as T;
   }
 
@@ -654,18 +659,23 @@ async function sessionOf(bridge: Bridge, host: bigint): Promise<SdkSession> {
   const clientIdentity = await identityOf(bridge, host);
   const held = { ...(cookieJar === undefined ? {} : { cookieJar }), ...(clientIdentity === undefined ? {} : { clientIdentity }) };
   if (anonymous.case === "anonymous" && anonymous.value) return { ...held, credential: "anonymous", onUnauthenticated };
+  // The peers that came with the latest credential answer. The wrapper reads them after every
+  // answer, so asking the harness each time would block this thread once per credential read.
+  let declared: Uint8Array | undefined;
+  const declare = (peers: Uint8Array): void => void (declared = peers);
   return {
     ...held,
     onUnauthenticated,
     // A credential object, not a function: only an object tells the wrapper the peers its credential names.
     credential: {
       [credentialAnswer]: async (refresh: boolean, signal: AbortSignal): Promise<Uint8Array> => {
-        const answer = await bridge.ask(host, { case: "credential", value: create(CredentialAskSchema, { refresh }) }, signal);
+        const answer = await bridge.ask(host, { case: "credential", value: create(CredentialAskSchema, { refresh }) }, signal, declare);
         if (answer.case !== "credential") throw new Error("the harness answered a credential ask with something else");
         if (fromBinary(CredentialAnswerSchema, answer.value).answer.case !== "credential") throw new Error("the session has ended");
         return answer.value;
       },
       [credentialPeers]: (): Uint8Array => {
+        if (declared !== undefined) return declared;
         const answer = bridge.askNow(host, { case: "credentialPeers", value: create(UnitSchema) });
         return answer.case === "credentialPeers" ? answer.value : bridge.fault("the harness answered a peers ask with something else");
       },
@@ -1010,7 +1020,12 @@ class Lane {
     return found.host;
   }
 
+  /** A client is built inside its host, which what it binds then carries. */
   async open(o: Open): Promise<Outcome> {
+    return hostScope.run(o.host, () => this.#opens(o));
+  }
+
+  async #opens(o: Open): Promise<Outcome> {
     switch (o.client) {
       case "NumbersClient":
         return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b, ...fromBinary(W.contractSdkV1.NumbersOptionsSchema, o.options) }))).numbersClient);

@@ -365,13 +365,34 @@ fn failed(error: FfiError) -> pb::host_answer::Answer {
     pb::host_answer::Answer::Error(Box::new(wire::decode_failure(&bytes).unwrap_or_default()))
 }
 
+/// What a host call is answered with, short of the id it answers.
+struct Served {
+    answer: pb::host_answer::Answer,
+    /// `HostAnswer.declared_peers`.
+    declared_peers: Option<Vec<u8>>,
+}
+
+impl From<pb::host_answer::Answer> for Served {
+    fn from(answer: pb::host_answer::Answer) -> Self {
+        Self {
+            answer,
+            declared_peers: None,
+        }
+    }
+}
+
 /// The answer of `host` to `ask`.
-fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
+fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> Served {
     use pb::host_answer::Answer;
     use pb::host_call::Ask;
-    match ask {
-        Ask::Credential(ask) => match host.credential(ask.refresh) {
-            Ok(answer) => Answer::Credential(answer),
+    let answer = match ask {
+        Ask::Credential(ask) => match host.credential_with_peers(ask.refresh) {
+            Ok((answer, peers)) => {
+                return Served {
+                    answer: Answer::Credential(answer),
+                    declared_peers: Some(peers),
+                };
+            }
             Err(error) => failed(error),
         },
         Ask::CredentialPeers(_) => Answer::CredentialPeers(host.credential_peers()),
@@ -400,7 +421,8 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
         Ask::InterfaceCall(_) => failed(FfiError::from(api_bones_sdk::Error::internal(
             "a client's host is no host interface",
         ))),
-    }
+    };
+    answer.into()
 }
 
 /// The answer to `ask` of a host that was forgotten: what a call abandoned by
@@ -436,14 +458,19 @@ async fn serve_interface(kept: Kept, call: pb::InterfaceCall) -> pb::host_answer
     }
 }
 
-/// The delimited frame that answers `call` with `answer`. The frame and the
+/// The delimited frame that answers `call` with `served`. The frame and the
 /// private key it may carry are wiped when dropped.
-fn answer_frame(call: u64, answer: pb::host_answer::Answer) -> Zeroizing<Vec<u8>> {
+fn answer_frame(call: u64, served: impl Into<Served>) -> Zeroizing<Vec<u8>> {
+    let Served {
+        answer,
+        declared_peers,
+    } = served.into();
     let mut frame = pb::ChildFrame {
         frame: Some(pb::child_frame::Frame::HostAnswer(Box::new(
             pb::HostAnswer {
                 call,
                 answer: Some(answer),
+                declared_peers,
                 ..pb::HostAnswer::default()
             },
         ))),
@@ -579,13 +606,16 @@ impl Session {
             .ok_or_else(|| format!("host call {} asks nothing", call.call))?;
         self.answer(call.call, move || match host {
             Some(host) => serve(&host, ask),
-            None => serve_forgotten(&ask),
+            None => serve_forgotten(&ask).into(),
         });
         Ok(())
     }
 
     /// Sends what `serve` answers to the host call `id`.
-    fn answer(&self, id: u64, serve: impl FnOnce() -> pb::host_answer::Answer + Send + 'static) {
+    fn answer<A>(&self, id: u64, serve: impl FnOnce() -> A + Send + 'static)
+    where
+        A: Into<Served> + Send + 'static,
+    {
         let (frames, events) = (self.frames.clone(), self.events.clone());
         tokio::spawn(async move {
             match tokio::task::spawn_blocking(serve).await {
@@ -720,9 +750,13 @@ fn interface_idiom(retained: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::Path;
 
-    use api_bones_sdk::lane::HostSlot;
+    use api_bones_batch::{
+        Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity,
+    };
+    use api_bones_sdk::lane::{HostParts, HostSlot};
     use buffa::Message as _;
     use tokio::net::UnixStream;
 
@@ -1162,6 +1196,72 @@ mod tests {
         );
         let frame = answer_frame(1, answer);
         assert!(frame.windows(bytes.len()).any(|window| window == bytes));
+    }
+
+    #[test]
+    fn the_peers_served_with_an_answer_are_framed_beside_it() {
+        let marker = b"spiffe://example.test/svc/vault";
+        let answer = || pb::host_answer::Answer::Credential(Vec::new());
+        let framed = answer_frame(
+            1,
+            Served {
+                answer: answer(),
+                declared_peers: Some(marker.to_vec()),
+            },
+        );
+        assert!(framed.windows(marker.len()).any(|window| window == marker));
+        assert!(Served::from(answer()).declared_peers.is_none());
+    }
+
+    /// A credential source that always answers and names one peer.
+    struct Pinned;
+
+    impl CredentialSource for Pinned {
+        fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
+            Box::pin(async {
+                Ok(Credential {
+                    identity: Identity {
+                        subject: "ada".to_owned(),
+                        org: "acme".to_owned(),
+                    },
+                    headers: Vec::new(),
+                })
+            })
+        }
+
+        fn peers(&self) -> Option<BTreeSet<String>> {
+            Some(BTreeSet::from([
+                "spiffe://example.test/svc/vault".to_owned()
+            ]))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_served_credential_carries_the_declared_peers_and_an_error_none() {
+        use pb::host_call::Ask;
+        let parts = HostParts {
+            credentials: Some(Arc::new(Pinned)),
+            ..HostParts::default()
+        };
+        let host = LaneHost::new(Arc::default(), parts, tokio::runtime::Handle::current());
+        let served =
+            tokio::task::spawn_blocking(move || serve(&host, Ask::Credential(Box::default())))
+                .await
+                .expect("joins");
+        assert!(matches!(
+            served.answer,
+            pb::host_answer::Answer::Credential(_)
+        ));
+        let peers = served.declared_peers.expect("declared peers");
+        let peers =
+            crate::wire::boundary::CredentialPeers::decode_from_slice(&peers).expect("peers");
+        assert!(peers.declared);
+        assert_eq!(peers.spiffe_ids, ["spiffe://example.test/svc/vault"]);
+
+        let sourceless = LaneHost::detached(Arc::default());
+        let refused = serve(&sourceless, Ask::Credential(Box::default()));
+        assert!(matches!(refused.answer, pb::host_answer::Answer::Error(_)));
+        assert!(refused.declared_peers.is_none());
     }
 
     #[tokio::test]

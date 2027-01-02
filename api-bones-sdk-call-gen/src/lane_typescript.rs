@@ -1031,6 +1031,24 @@ mod tests {
     }
 
     #[test]
+    fn a_client_carries_the_host_it_was_opened_for_into_what_it_binds() {
+        assert!(
+            TEMPLATE.contains("return hostScope.run(o.host, () => this.#opens(o));"),
+            "open"
+        );
+        let bind = TEMPLATE
+            .split("bind<T>(ctx: Context, target: T): T {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }\n").next())
+            .expect("bind");
+        assert!(
+            bind.contains("const host = hostScope.getStore();"),
+            "{bind}"
+        );
+        assert!(bind.contains("hostScope.run(host, run)"), "{bind}");
+    }
+
+    #[test]
     fn a_session_credential_is_an_object_that_answers_its_peers() {
         let session = TEMPLATE
             .split("async function sessionOf(")
@@ -1041,6 +1059,32 @@ mod tests {
         assert!(session.contains("[credentialPeers]: ()"), "{session}");
         assert!(session.contains("case: \"credentialPeers\""), "{session}");
         assert!(!session.contains("credential: async"), "{session}");
+    }
+
+    #[test]
+    fn a_session_answers_its_peers_from_the_latest_credential_answer() {
+        let session = TEMPLATE
+            .split("async function sessionOf(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("sessionOf");
+        assert!(
+            session.contains("signal, declare);"),
+            "every credential answer replaces the peers held: {session}"
+        );
+        let held = session
+            .find("if (declared !== undefined) return declared;")
+            .expect("the held peers are answered");
+        let asked = session
+            .find("case: \"credentialPeers\"")
+            .expect("the harness is asked before the first answer");
+        assert!(held < asked, "{session}");
+        assert_eq!(
+            session.matches("declared = ").count(),
+            1,
+            "only a credential answer is held, so a changed set is still seen: {session}"
+        );
+        assert!(TEMPLATE.contains("waiting.declared?.(answer.declaredPeers)"));
     }
 
     #[test]
